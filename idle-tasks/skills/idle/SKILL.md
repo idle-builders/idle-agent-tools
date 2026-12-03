@@ -1,7 +1,6 @@
 ---
 name: idle
 description: "Read and write the shared record of work: tasks that nest into trees, and memories (decisions, assumptions, taste, and retros). Use whenever work is coordinated through the task backend — to drop a task, structure one into a tree, claim a task, give feedback, record a memory, submit, or see where a piece of work stands. Workflow-neutral."
-persona: any
 applies-to: [frontend, backend, application, framework, infra]
 user-invocable: true
 ---
