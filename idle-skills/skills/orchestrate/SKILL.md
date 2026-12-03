@@ -1,7 +1,6 @@
 ---
 name: orchestrate
 description: "Drive one or more tasks to a CI-green PR, through whatever shape each one actually needs. Runs the interviews itself, breaks the work into goals with the maintainer, and dispatches the rest. Never creates scope."
-persona: orchestrator
 applies-to: [frontend, backend, application, framework, infra]
 user-invocable: true
 ---

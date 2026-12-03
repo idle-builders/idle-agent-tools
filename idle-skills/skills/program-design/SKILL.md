@@ -1,7 +1,6 @@
 ---
 name: program-design
 description: "Interview the maintainer about how the program should work, and write it into the plan in plain words. Use when the approach is not obvious. Produces the how-it-works half of the plan — no contracts, types, or schemas."
-persona: orchestrator
 applies-to: [frontend, backend, application, framework, infra]
 user-invocable: false
 ---

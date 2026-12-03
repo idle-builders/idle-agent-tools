@@ -1,7 +1,6 @@
 ---
 name: refine
 description: "Interview the maintainer about what they need from a task, and write it into the task in their words. Use when a dropped task's value, boundary, or a load-bearing noun is not already settled. Skip when it is already clear enough to build from."
-persona: orchestrator
 applies-to: [frontend, backend, application, framework, infra]
 user-invocable: false
 ---
