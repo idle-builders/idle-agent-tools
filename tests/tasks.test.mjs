@@ -186,6 +186,28 @@ test('with review on, whoever did the work cannot pass it', () => {
   assert.equal(task('--id', work, '--status', 'done', '--by', 'bob').json.status, 'done');
 });
 
+test('the MCP server uses the settings of the workspace the harness names, not of the folder it started in', { skip: process.env.IDLE_TEST_BACKEND === 'linear' }, async () => {
+  const { env } = sandbox();
+  for (const name of ['IDLE_PROJECT', 'IDLE_PROJECT_DIR', 'CLAUDE_PROJECT_DIR']) delete env[name];
+  const scratch = mkdtempSync(join(tmpdir(), 'idle-scratch-'));
+  const repo = mkdtempSync(join(tmpdir(), 'idle-repo-'));
+  homes.push(scratch, repo);
+  spawnSync('git', ['init', '-q', repo]);
+  writeFileSync(join(repo, '.idle.json'), JSON.stringify({ backend: 'linear', linear: { team: 'ENG' } }));
+  const { ask, write, close } = mcp(env, scratch);
+  let listed;
+  try {
+    await ask('initialize', { protocolVersion: '2025-06-18', capabilities: { roots: {} }, clientInfo: { name: 'test-harness', version: '0' } });
+    write({ method: 'notifications/initialized' });
+    write({ id: 'roots', result: { roots: [{ uri: `file://${repo}` }] } });
+    await ask('ping');
+    listed = await ask('tools/call', { name: 'list', arguments: {} });
+  } finally {
+    await close();
+  }
+  assert.match(JSON.stringify(listed), /Linear/, 'the workspace asks for Linear, so Linear it is');
+});
+
 // A harness talking to the MCP server over stdio. Notifications the server sends land in `notices`.
 function mcp(env, cwd) {
   const server = spawn(process.execPath, [bin, 'mcp'], { env, cwd, stdio: ['pipe', 'pipe', 'inherit'] });
@@ -259,7 +281,7 @@ test('every place that starts the published server names exactly the version in 
   // npx keeps serving a cached install for a version range, so a range never picks up a fix.
   const repo = resolve(new URL('..', import.meta.url).pathname);
   const { version } = JSON.parse(readFileSync(join(repo, 'idle-tasks/package.json'), 'utf8'));
-  for (const file of ['idle-tasks/.codex-plugin/plugin.json', 'idle-tasks/.cursor-plugin/plugin.json', 'scripts/install-opencode.sh', 'scripts/install-cursor.sh', 'idle-skills/hooks/inject.mjs', 'idle-tasks/mcp_config.json']) {
+  for (const file of ['idle-tasks/.codex-plugin/plugin.json', 'idle-tasks/.cursor-plugin/plugin.json', 'scripts/install-opencode.sh', 'scripts/install-cursor.sh', 'idle-tasks/hooks/inject.mjs', 'idle-tasks/mcp_config.json']) {
     const pins = readFileSync(join(repo, file), 'utf8').match(/idle-agent-tasks@[0-9][0-9.]*/g) ?? [];
     assert.ok(pins.length > 0, `${file} starts the server`);
     for (const pin of pins) assert.equal(pin, `idle-agent-tasks@${version}`, file);

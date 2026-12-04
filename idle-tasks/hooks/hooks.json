@@ -1,0 +1,25 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash -lc 'for root in \"${CLAUDE_PLUGIN_ROOT:-}\" \"${CODEX_PLUGIN_ROOT:-}\" \"$HOME\"/.claude/plugins/cache/idle-agent-tools/idle-tasks/* \"$HOME\"/.codex/plugins/cache/idle-agent-tools/idle-tasks/* \"$HOME\"/.codex/plugins/cache/idle-agent-tools/*/idle-tasks/*; do [ -n \"$root\" ] || continue; script=\"$root/hooks/session-start.mjs\"; if [ -f \"$script\" ]; then if [ -n \"${CLAUDE_PLUGIN_ROOT:-}\" ]; then exec node \"$script\" claude; else exec node \"$script\" codex; fi; fi; done; exit 0'"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Skill|skill",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash -lc 'for root in \"${CLAUDE_PLUGIN_ROOT:-}\" \"${CODEX_PLUGIN_ROOT:-}\" \"$HOME\"/.claude/plugins/cache/idle-agent-tools/idle-tasks/* \"$HOME\"/.codex/plugins/cache/idle-agent-tools/idle-tasks/* \"$HOME\"/.codex/plugins/cache/idle-agent-tools/*/idle-tasks/*; do [ -n \"$root\" ] || continue; script=\"$root/hooks/inject.mjs\"; if [ -f \"$script\" ]; then if [ -n \"${CLAUDE_PLUGIN_ROOT:-}\" ]; then exec node \"$script\" claude; else exec node \"$script\" codex; fi; fi; done; exit 0'"
+          }
+        ]
+      }
+    ]
+  }
+}

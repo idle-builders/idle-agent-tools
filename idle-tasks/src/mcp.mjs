@@ -8,6 +8,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { OPS, Refused, runOp } from './ops.mjs';
 import { context, repository, workdir } from './context.mjs';
+import { readFileSync } from 'node:fs';
+import { home } from './store.mjs';
 
 const OWN_FOLDER = resolve(join(dirname(fileURLToPath(import.meta.url)), '..'));
 
@@ -32,6 +34,12 @@ const tools = OPS.filter((op) => !op.cliOnly).map((op) => ({
     required: op.args ?? [],
   },
 }));
+
+// The machine's own setting only: the workspace, and so its settings, are not known yet.
+const reviewOn = () => { try { return JSON.parse(readFileSync(join(home(), 'config.json'), 'utf8')).review === true; } catch { return false; } };
+
+// For hosts with no session hook (Codex, Antigravity): the note the session-start hook gives.
+const instructions = () => `This project tracks its work in idle-tasks, the record of work. When you lead or do work with the workflow skills (/orchestrate, /build, /review, /design), load the \`idle-tasks:idle\` skill and keep their pieces in the record, as its "With the workflow skills" section says.${reviewOn() ? '' : ' Review is off on this machine, so submitted work becomes done without one: ask the maintainer to set "review": true in ~/.idle/config.json before any work is submitted.'}`;
 
 export function serve() {
   const session = randomBytes(3).toString('hex');
@@ -93,7 +101,7 @@ export function serve() {
     if (method === 'initialize') {
       client = params?.clientInfo?.name ?? client;
       roots = !!params?.capabilities?.roots;
-      send({ id, result: { protocolVersion: params?.protocolVersion ?? '2025-06-18', capabilities: { tools: { listChanged: true } }, serverInfo: { name: 'idle', version: '0.3.0' } } });
+      send({ id, result: { protocolVersion: params?.protocolVersion ?? '2025-06-18', capabilities: { tools: { listChanged: true } }, serverInfo: { name: 'idle', version: '0.3.0' }, instructions: instructions() } });
     } else if (method === 'ping') send({ id, result: {} });
     else if (method === 'tools/list') {
       hidden = !inRepository();
