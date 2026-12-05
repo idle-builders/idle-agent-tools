@@ -1,9 +1,9 @@
-# Weekly self-improve routine for Codex — distills recurring taste, assumption, retro, and outcome patterns across projects.
+# Weekly self-improve routine for Codex — looks back on finished work and improves the repository where the friction is worth it.
 [automation]
 name = "Weekly Self-Improve"
 schedule = "0 9 * * 1"
 
 [prompt]
 content = """
-Run the /self-improve weekly routine across all projects with new completed work, retros, outcomes, or decisions since the last /self-improve pass (or for this repository when running standalone). Record 1-occurrence candidates in project memory, and for any confirmed pattern (2+ independent occurrences for general taste/domain conventions, 3+ for process/skill changes), drop a proposed root task or report the evidence-backed proposal for human approval. Never edit rules or skills unattended.
+Run the /self-improve weekly routine: look back on the work finished or stalled since the last pass, improve the repository where the friction is worth it, each improvement in a commit of its own, and report what changed.
 """
