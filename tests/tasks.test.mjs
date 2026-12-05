@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
@@ -184,6 +184,106 @@ test('with review on, whoever did the work cannot pass it', () => {
   assert.equal(task('--id', work, '--status', 'submitted', '--by', 'alice').json.status, 'verified', 'no checks configured, so it waits for review');
   assert.match(task('--id', work, '--status', 'done', '--by', 'alice').err, /cannot pass its review/);
   assert.equal(task('--id', work, '--status', 'done', '--by', 'bob').json.status, 'done');
+});
+
+test('a verified task says what the system ran, on which commit, or that nothing ran — and only the system writes it', () => {
+  const git = (cwd, ...args) => spawnSync('git', ['-c', 'user.email=t@t.t', '-c', 'user.name=t', ...args], { cwd, encoding: 'utf8' }).stdout.trim();
+  const { env, run, task, create } = sandbox((project) => ({ checks: { [project]: ['test -f ok', 'true'] }, review: true }));
+  const repo = mkdtempSync(join(tmpdir(), 'idle-repo-'));
+  homes.push(repo);
+  git(repo, 'init', '-q');
+  writeFileSync(join(repo, 'ok'), '');
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-qm', 'base');
+  const commit = git(repo, 'rev-parse', '--short', 'HEAD');
+  const work = create('Stamped work', '--meta', JSON.stringify({ worktree: repo, 'idle:checked': { ran: ['forged'] } }));
+  const submit = (by) => {
+    task('--id', work, '--status', 'claimed', '--by', by);
+    return task('--id', work, '--status', 'submitted', '--by', by).json;
+  };
+  assert.equal(run('show', work).json.task.metadata['idle:checked'], undefined, 'a forged stamp is dropped');
+
+  const full = git(repo, 'rev-parse', 'HEAD');
+  const checked = submit('alice').metadata['idle:checked'];
+  assert.deepEqual([checked.ran, checked.commit, checked.in], [['test -f ok', 'true'], full, repo]);
+  assert.match(run('show', work, '--brief').out, new RegExp(`## Checked[\\s\\S]*test -f ok[\\s\\S]*${commit}`));
+  assert.match(run('show', work, '--state').out, new RegExp(`waiting for review[^\\n]*${commit}`));
+
+  const kept = task('--id', work, '--meta', JSON.stringify({ worktree: repo, 'idle:checked': { ran: ['forged'] } })).json;
+  assert.deepEqual(kept.metadata['idle:checked'], checked, 'nobody else rewrites it');
+  assert.deepEqual(task('--id', work, '--meta', 'null').json.metadata['idle:checked'], checked, 'or wipes it');
+  task('--id', work, '--meta', JSON.stringify({ worktree: repo }));
+
+  task('--id', work, '--status', 'open', '--verdict', 'not yet', '--by', 'bob');
+  assert.doesNotMatch(run('show', work, '--brief').out, /## Checked/, 'it speaks only for verified work');
+  writeFileSync(join(repo, 'uncommitted'), '');
+  assert.equal(submit('alice').metadata['idle:checked'].commit, `${full}+dirty`);
+
+  task('--id', work, '--status', 'open', '--verdict', 'again', '--by', 'bob');
+  const moving = sandbox((project) => ({ checks: { [project]: ['git -c user.email=t@t.t -c user.name=t commit -q --allow-empty -m moved'] }, review: true }));
+  const moved = moving.create('Moves under its checks', '--meta', JSON.stringify({ worktree: repo }));
+  moving.task('--id', moved, '--status', 'claimed', '--by', 'alice');
+  const after = moving.task('--id', moved, '--status', 'submitted', '--by', 'alice').json.metadata['idle:checked'];
+  assert.equal(after.commit, undefined, 'it does not name one commit when the commit moved');
+  assert.equal(after.commits[0].replace('+dirty', ''), full);
+  const back = sandbox((project) => ({ checks: { [project]: ['git checkout -q HEAD~1', 'git checkout -q -'] }, review: true }));
+  const there = back.create('Moves and comes back', '--meta', JSON.stringify({ worktree: repo }));
+  back.task('--id', there, '--status', 'claimed', '--by', 'alice');
+  const round = back.task('--id', there, '--status', 'submitted', '--by', 'alice').json.metadata['idle:checked'];
+  assert.equal(round.commit, undefined, 'nor when it moved and came back');
+  assert.match(back.run('show', there, '--brief').out, /the commit moved while the checks ran/);
+
+  const split = sandbox((project) => ({ checks: { [project]: ['true'] }, review: true }));
+  const parent = split.create('Submitted, reopened, then split', '--meta', JSON.stringify({ worktree: repo }));
+  split.task('--id', parent, '--status', 'claimed', '--by', 'alice');
+  split.task('--id', parent, '--status', 'submitted', '--by', 'alice');
+  split.task('--id', parent, '--status', 'open', '--verdict', 'too big', '--by', 'bob');
+  const child = split.create('The first half', '--parent', parent);
+  split.task('--id', child, '--status', 'claimed', '--by', 'alice');
+  split.task('--id', child, '--status', 'submitted', '--by', 'alice');
+  split.task('--id', child, '--status', 'done', '--by', 'bob');
+  split.task('--id', parent, '--status', 'done', '--by', 'bob');
+  assert.doesNotMatch(split.run('show', parent, '--brief').out, /## Checked/, 'reopening drops the old stamp');
+
+  const bare = sandbox(() => ({ review: true }));
+  const unchecked = bare.create('Nothing configured');
+  bare.task('--id', unchecked, '--status', 'claimed', '--by', 'alice');
+  assert.deepEqual(bare.task('--id', unchecked, '--status', 'submitted', '--by', 'alice').json.metadata['idle:checked'].ran, []);
+  const legacy = bare.create('Uses checked for its own data', '--meta', JSON.stringify({ checked: { ran: ['npm test'] } }));
+  bare.task('--id', legacy, '--status', 'claimed', '--by', 'alice');
+  bare.task('--id', legacy, '--status', 'submitted', '--by', 'alice');
+  assert.deepEqual(bare.run('show', legacy).json.task.metadata.checked, { ran: ['npm test'] }, 'the user\'s own key stays theirs');
+  assert.doesNotMatch(bare.run('show', legacy, '--brief').out, /npm test` passed/);
+  assert.match(bare.run('show', unchecked, '--state').out, /waiting for review[^\n]*no checks ran/);
+  assert.match(bare.run('show', unchecked, '--brief').out, /## Checked[\s\S]*no checks ran/);
+});
+
+test('an older submission\'s checks never decide a newer one', async () => {
+  // Each submission's check holds at a gate the test opens, so the order is the test's, not the machine's.
+  const hold = (n, exit) => `if [ -f hold${n} ]; then rm hold${n}; until [ -f go${n} ]; do sleep 0.1; done; exit ${exit}; fi`;
+  const { env, task, create, run } = sandbox((project) => ({ checks: { [project]: [`${hold(1, 0)}; ${hold(2, 1)}; exit 1`] }, review: true }));
+  const work = create('Submitted twice', '--meta', JSON.stringify({ worktree: env.IDLE_HOME }));
+  const file = (name) => join(env.IDLE_HOME, name);
+  const submit = () => new Promise((done) => spawn(process.execPath, [bin, 'task', '--id', work, '--status', 'submitted', '--by', 'alice'], { env, stdio: 'ignore' }).on('exit', done));
+  const until = async (ok) => { for (let i = 0; i < 600 && !ok(); i++) await new Promise((done) => setTimeout(done, 100)); assert.ok(ok()); };
+  const status = () => run('show', work).json.task.status;
+
+  writeFileSync(file('hold1'), '');
+  task('--id', work, '--status', 'claimed', '--by', 'alice');
+  const first = submit(); // will pass
+  await until(() => !existsSync(file('hold1')));
+  task('--id', work, '--status', 'submitted', '--by', 'alice'); // a retry while it runs: fails at once
+  assert.equal(status(), 'open');
+  task('--id', work, '--status', 'claimed', '--by', 'alice');
+  writeFileSync(file('hold2'), '');
+  const second = submit(); // will fail
+  await until(() => !existsSync(file('hold2')));
+  writeFileSync(file('go1'), '');
+  await first;
+  assert.equal(status(), 'submitted', 'the first pass does not verify the newer attempt');
+  writeFileSync(file('go2'), '');
+  await second;
+  assert.equal(status(), 'open');
 });
 
 test('the MCP server uses the settings of the workspace the harness names, not of the folder it started in', { skip: process.env.IDLE_TEST_BACKEND === 'linear' }, async () => {

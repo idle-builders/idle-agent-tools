@@ -22,6 +22,16 @@ const rejectedTag = (m) => (m.rejected?.length ? ` (rejected: ${m.rejected.join(
 const formatBriefMemory = (m) => `${m.id}${kindTag(m)}: ${m.summary}${m.details ? ` — ${firstLine(m.details)}` : ''}${rejectedTag(m)}`;
 const formatStateMemory = (m) => `${m.id}${kindTag(m)}: ${m.summary}${rejectedTag(m)} (${m.by})`;
 
+const short = (commit) => (commit ? `${commit.slice(0, 7)}${commit.endsWith('+dirty') ? '+dirty' : ''}` : 'no commit');
+const checkedLine = ({ status, metadata }) => {
+  const checked = metadata?.['idle:checked'];
+  if (!Array.isArray(checked?.ran) || !['verified', 'done'].includes(status)) return '';
+  if (!checked.ran.length) return 'no checks ran';
+  const at = checked.commits ? `the commit moved while the checks ran (${checked.commits.map(short).join(' → ')})` : short(checked.commit);
+  return `${checked.ran.map((c) => `\`${c}\``).join(', ')} passed at ${at} in ${checked.in}`;
+};
+const checkedTag = (t) => (checkedLine(t) ? ` (${checkedLine(t)})` : '');
+
 export async function brief(s, task) {
   const line = await s.lineage(task.id); // root first, the task itself last
   const root = line[0];
@@ -32,7 +42,8 @@ export async function brief(s, task) {
   const memories = (await s.memories(refs)).filter((m) => m.status === 'active' && m.kind !== 'retro');
   const projectMemory = (await s.projectMemories(task.project)).filter((m) => m.status === 'active' && m.kind !== 'retro').reverse();
   const needs = await s.tasks(task.needs);
-  const where = Object.assign({}, ...line.map((t) => t.metadata)); // root first, so a task's own entries win
+  const where = Object.fromEntries(Object.entries(Object.assign({}, ...line.map((t) => t.metadata))) // root first, so a task's own entries win
+    .filter(([k]) => !k.startsWith('idle:') && !['check_failures', 'review_bounces', 'reopens'].includes(k)));
   return [
     // Stable project and root context first (maximises prompt-cache prefix hits across spawns and retries).
     section('What this is for', bullets(ancestors, (t) => `**${t.title}** — ${firstLine(t.goal)}`)),
@@ -49,6 +60,7 @@ export async function brief(s, task) {
     section('Signs the goal is reached', task.acceptance_criteria),
     section('Scope', bullets(task.scope, (s) => `\`${s}\``)),
     section('Builds on', bullets(needs, (n) => `${n.id} [${n.status}] **${n.title}** — ${firstLine(n.goal)}`)),
+    section('Checked', checkedLine(task)),
     section('Why it came back', task.verdict),
     '\nThe goal is the contract; the signs and the checks only help you tell. Done means the goal is reached.\n',
   ].join('').trimStart();
@@ -72,7 +84,7 @@ export async function state(s, root) {
     ...rows.filter((t) => t.status === 'blocked').map((t) => `${t.id} blocked: **${t.title}**`),
     ...rows.filter((t) => t.status === 'open' && t.verdict).map((t) => `${t.id} came back: **${t.title}** — ${firstLine(t.verdict.trim().split('\n').pop())}`),
     ...rows.filter((t) => t.status === 'submitted').map((t) => `${t.id} submitted, but its checks never finished — submit it again to re-run them: **${t.title}**`),
-    ...rows.filter((t) => t.status === 'verified').map((t) => `${t.id} verified, waiting for review: **${t.title}**`),
+    ...rows.filter((t) => t.status === 'verified').map((t) => `${t.id} verified, waiting for review: **${t.title}**${checkedTag(t)}`),
     ...rows.filter((t) => t.status === 'open' && kids(t).length && kids(t).every((c) => !open(c)))
       .map((t) => `${t.id} every child is done — is the goal reached? **${t.title}**`),
     ...rows.filter((t) => open(t) && t.memory_refs.some((m) => superseded.includes(m)))
@@ -89,7 +101,7 @@ export async function state(s, root) {
     section('Tree', `\`\`\`\n${tree(rows)}\n\`\`\``),
     section('Ready to claim', bullets(ready, (t) => `${t.id} ${t.title}`)),
     section('Live claims', bullets(claims, (c) => `${c.id} ${c.claimed_by} — ${c.scope.join(', ') || 'no scope'}`)),
-    section('Recently done — contradict what is not', bullets(done, (t) => `${t.id} **${t.title}** — ${firstLine(t.goal)}`)),
+    section('Recently done — contradict what is not', bullets(done, (t) => `${t.id} **${t.title}** — ${firstLine(t.goal)}${checkedTag(t)}`)),
     section('Project memory', bullets(projectMemory, formatStateMemory)),
     section('Decisions in force', bullets(memories, formatStateMemory)),
     section('How it is used', root.consumer_scenario),

@@ -58,10 +58,23 @@ export function overlaps(a, b) {
 
 // Nothing left to wait for → move on. No checks configured: straight to verified.
 // Verified with review off: done.
+// What the system ran before it called the work verified; an empty `ran` says nothing did.
+const verified = (s, task, checked) => s.update(task.id, { status: 'verified', metadata: { ...task.metadata, [STAMP]: { ...checked, at: new Date().toISOString() } } });
+
+// Written by the system alone: what the checks ran, which submission is being checked, and the counters.
+const STAMP = 'idle:checked';
+const ATTEMPT = 'idle:attempt';
+const SYSTEM = [STAMP, ATTEMPT, 'check_failures', 'review_bounces', 'reopens'];
+const unstamped = (task) => Object.fromEntries(Object.entries(task.metadata ?? {}).filter(([k]) => k !== STAMP));
+const keepSystem = (was, meta) => ({
+  ...Object.fromEntries(Object.entries(meta ?? {}).filter(([k]) => !SYSTEM.includes(k))),
+  ...Object.fromEntries(Object.entries(was ?? {}).filter(([k]) => SYSTEM.includes(k))),
+});
+
 async function settle(s, taskId) {
   let task = await load(s, taskId);
   if (task.status === 'submitted' && checksFor(task.project).length === 0) {
-    await s.update(taskId, { status: 'verified' });
+    await verified(s, task, { ran: [] });
     task = await load(s, taskId);
   }
   if (task.status === 'verified' && !config().review) await s.update(taskId, { status: 'done' });
@@ -121,7 +134,7 @@ async function move(s, task, to, input, ctx) {
     case 'claimed → open':
       // A stray holder never comes back to release: anyone may take a live claim back, saying why.
       if (live && !mine) why('verdict', `say why you are taking it from ${task.claimed_by}`);
-      return s.update(task.id, { status: 'open', ...FREE });
+      return s.update(task.id, { status: 'open', ...FREE, metadata: unstamped(task) });
     case 'open → blocked':
     case 'claimed → blocked':
       if (live && !mine) refuse(`${task.id} is claimed by ${task.claimed_by}`);
@@ -129,9 +142,9 @@ async function move(s, task, to, input, ctx) {
       return s.update(task.id, { status: 'blocked', ...FREE });
     case 'claimed → submitted':
       if (!mine) refuse(`${task.id} is not claimed by ${ctx.by}`);
-      return s.update(task.id, { status: 'submitted', claim_expires: null });
+      return s.update(task.id, { status: 'submitted', claim_expires: null, metadata: { ...task.metadata, [ATTEMPT]: id('A') } });
     case 'submitted → submitted': // checks never finished; run them again
-      return null;
+      return s.update(task.id, { metadata: { ...task.metadata, [ATTEMPT]: id('A') } });
     case 'verified → done':
       if (config().review && task.claimed_by === ctx.by) refuse('whoever did the work cannot pass its review');
       return s.update(task.id, { status: 'done' });
@@ -144,11 +157,11 @@ async function move(s, task, to, input, ctx) {
     case 'verified → open':
       why('verdict', 'say why it is not done');
       await s.bump(task.id, 'review_bounces');
-      return s.update(task.id, { status: 'open', ...FREE });
+      return s.update(task.id, { status: 'open', ...FREE, metadata: unstamped(await load(s, task.id)) });
     case 'done → open':
       why('verdict', 'say why it is not done');
       await s.bump(task.id, 'reopens');
-      return s.update(task.id, { status: 'open', ...FREE });
+      return s.update(task.id, { status: 'open', ...FREE, metadata: unstamped(await load(s, task.id)) });
     default:
       return refuse(`cannot move ${task.id} from ${from} to ${to}`);
   }
@@ -207,7 +220,7 @@ export const OPS = [
       const fields = {};
       for (const [flag, column] of Object.entries(FIELDS)) if (input[flag] !== undefined) fields[column] = input[flag];
       capped(fields);
-      await load(s, taskId);
+      if ('metadata' in fields) fields.metadata = keepSystem((await load(s, taskId)).metadata, fields.metadata);
       if (input.id) for (const needed of input.needs ?? []) await load(s, needed);
       await s.update(taskId, fields);
       for (const field of ['feedback', 'verdict', 'outcome']) if (input[field]) await append(s, taskId, field, input[field], ctx.by);
@@ -342,12 +355,21 @@ export const OPS = [
 const CHECK_TIMEOUT_MS = Number(process.env.IDLE_CHECK_TIMEOUT_MS) || 15 * 60_000;
 const FAIL_LINE = /^(?:FAIL\b|not ok\b|--- FAIL:|.*(?:AssertionError|Error:|panic:|ERR!))/i;
 
-// The configured commands, run where the work is. → null when green, else what failed.
+function commitAt(cwd) {
+  const git = (...args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
+  const head = git('rev-parse', 'HEAD');
+  return head.status === 0 ? `${head.stdout.trim()}${git('status', '--porcelain').stdout.trim() ? '+dirty' : ''}` : null;
+}
+
+// The configured commands, run where the work is. → what ran, and what failed when not green.
 function runChecks(task, worktree) {
   const cwd = worktree && existsSync(worktree) ? worktree : workdir();
+  const ran = checksFor(task.project);
+  const commits = [commitAt(cwd)];
   const env = { ...process.env, IDLE_TASK_ID: task.id, IDLE_TASK_SCOPE: (task.scope ?? []).join(' ') };
-  for (const command of checksFor(task.project)) {
+  for (const command of ran) {
     const run = spawnSync(command, { shell: true, cwd, env, encoding: 'utf8', timeout: CHECK_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 });
+    commits.push(commitAt(cwd));
     if (run.status === 0) continue;
     const raw = `${run.stdout ?? ''}${run.stderr ?? ''}`.trim();
     const lines = raw ? raw.split('\n') : [];
@@ -366,9 +388,10 @@ function runChecks(task, worktree) {
     const snippet = highlights.length
       ? `${highlights.join('\n').slice(0, 240)}\n…\n${tailLines.join('\n').slice(-350)}`
       : tailLines.join('\n').slice(-600);
-    return `\`${command}\` ${run.error ? `did not run (${run.error.code ?? run.error.message})` : `exited ${run.status}`}\n${snippet}${logNote}`;
+    return { failed: `\`${command}\` ${run.error ? `did not run (${run.error.code ?? run.error.message})` : `exited ${run.status}`}\n${snippet}${logNote}` };
   }
-  return null;
+  const moved = commits.filter((c, i) => i === 0 || c?.replace('+dirty', '') !== commits[i - 1]?.replace('+dirty', ''));
+  return { checked: { ran, ...(moved.length === 1 ? { commit: commits[0] } : { commits: moved }), in: cwd } };
 }
 
 // One call = one transaction. A task left in `submitted` is then verified by the
@@ -379,17 +402,17 @@ export async function runOp(op, input, ctx) {
   // The worktree is usually recorded once, on the root; a task may name its own.
   const lineage = await withStore((s) => s.lineage(result.id));
   const where = lineage.reverse().find((t) => Object.hasOwn(t.metadata ?? {}, 'worktree'));
-  const failed = runChecks(result, where?.metadata.worktree);
+  const { failed, checked } = runChecks(result, where?.metadata.worktree);
   return withStore(async (s) => {
     const task = await load(s, result.id);
-    if (task.status !== 'submitted') return task;
+    if (task.status !== 'submitted' || task.metadata?.[ATTEMPT] !== result.metadata?.[ATTEMPT]) return task;
     if (failed) {
       await append(s, task.id, 'verdict', `checks failed — ${failed}`, 'idle');
       await s.bump(task.id, 'check_failures');
-      await s.update(task.id, { status: 'open', claimed_by: null });
+      await s.update(task.id, { status: 'open', claimed_by: null, metadata: unstamped(await load(s, task.id)) });
       return load(s, task.id);
     }
-    await s.update(task.id, { status: 'verified' });
+    await verified(s, task, checked);
     return settle(s, task.id);
   });
 }

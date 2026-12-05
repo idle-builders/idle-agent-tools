@@ -57,7 +57,8 @@ proposed → open → claimed → submitted → verified → done
   checks itself — shell commands configured on the machine, never taken from a task, run where the work
   is — and moves the task to verified, or back to open with the output. No agent is asked and no agent's
   word counts. With no checks configured it passes straight through; where review is off, verified is
-  done.
+  done. Either way the task is stamped with what ran and on which commit, or that nothing ran; only the
+  system writes the stamp. `+dirty` means uncommitted work was checked, not just the commit.
 - **archived** takes a task out of play — a root with everything under it.
 
 ## Operations
