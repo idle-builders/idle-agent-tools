@@ -59,6 +59,8 @@ proposed → open → claimed → submitted → verified → done
   word counts. With no checks configured it passes straight through; where review is off, verified is
   done. Either way the task is stamped with what ran and on which commit, or that nothing ran; only the
   system writes the stamp. `+dirty` means uncommitted work was checked, not just the commit.
+  Checks that could not run — a timeout, a check that could not start, a recorded worktree that is gone —
+  leave the task submitted, saying so in `verdict`; fix the cause and submit again.
 - **archived** takes a task out of play — a root with everything under it.
 
 ## Operations

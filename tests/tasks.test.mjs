@@ -286,6 +286,34 @@ test('an older submission\'s checks never decide a newer one', async () => {
   assert.equal(status(), 'open');
 });
 
+test('checks that could not run leave the task waiting, not failed', () => {
+  const { env, task, create, run } = sandbox((project) => ({ checks: { [project]: ['sleep 5'] } }));
+  const work = create('Slow machine', '--meta', JSON.stringify({ worktree: env.IDLE_HOME }));
+  task('--id', work, '--status', 'claimed', '--by', 'alice');
+  const r = spawnSync(process.execPath, [bin, 'task', '--id', work, '--status', 'submitted', '--by', 'alice'], { env: { ...env, IDLE_CHECK_TIMEOUT_MS: '300' }, encoding: 'utf8' });
+  const after = JSON.parse(r.stdout);
+  assert.equal(after.status, 'submitted');
+  assert.match(after.verdict, /could not run — `sleep 5`/);
+  assert.equal(after.metadata.check_failures, undefined, 'not counted as a failure');
+  assert.match(run('show', work, '--state').out, /submitted, but its checks could not run: `sleep 5` ETIMEDOUT/, 'the state says why');
+
+  const ran = sandbox((project) => ({ checks: { [project]: ['echo test failed; exit 127'] } }));
+  const other = ran.create('Ran and exited 127');
+  ran.task('--id', other, '--status', 'claimed', '--by', 'alice');
+  const failed = ran.task('--id', other, '--status', 'submitted', '--by', 'alice').json;
+  assert.equal(failed.status, 'open', 'a check that ran and failed is a failure, whatever its exit code');
+  assert.equal(failed.metadata.check_failures, 1);
+});
+
+test('a recorded worktree that is gone is never swapped for the main checkout', () => {
+  const { env, task, create } = sandbox((project) => ({ checks: { [project]: ['true'] } }));
+  const work = create('Worktree removed', '--meta', JSON.stringify({ worktree: join(env.IDLE_HOME, 'gone') }));
+  task('--id', work, '--status', 'claimed', '--by', 'alice');
+  const after = task('--id', work, '--status', 'submitted', '--by', 'alice').json;
+  assert.equal(after.status, 'submitted');
+  assert.match(after.verdict, /could not run — the recorded worktree .*gone.* does not exist/);
+});
+
 test('the MCP server uses the settings of the workspace the harness names, not of the folder it started in', { skip: process.env.IDLE_TEST_BACKEND === 'linear' }, async () => {
   const { env } = sandbox();
   for (const name of ['IDLE_PROJECT', 'IDLE_PROJECT_DIR', 'CLAUDE_PROJECT_DIR']) delete env[name];

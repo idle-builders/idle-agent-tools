@@ -83,7 +83,11 @@ export async function state(s, root) {
     ...rows.filter((t) => t.status === 'proposed').map((t) => `${t.id} proposed: **${t.title}** — accept (open) or decline (archived)`),
     ...rows.filter((t) => t.status === 'blocked').map((t) => `${t.id} blocked: **${t.title}**`),
     ...rows.filter((t) => t.status === 'open' && t.verdict).map((t) => `${t.id} came back: **${t.title}** — ${firstLine(t.verdict.trim().split('\n').pop())}`),
-    ...rows.filter((t) => t.status === 'submitted').map((t) => `${t.id} submitted, but its checks never finished — submit it again to re-run them: **${t.title}**`),
+    ...rows.filter((t) => t.status === 'submitted').map((t) => {
+      const why = /checks could not run — (.*)$/.exec(t.verdict.trim().split('\n').filter((l) => l.includes('could not run')).pop() ?? '')?.[1];
+      return why ? `${t.id} submitted, but its checks could not run: ${why} — fix that and submit it again: **${t.title}**`
+        : `${t.id} submitted, but its checks never finished — submit it again to re-run them: **${t.title}**`;
+    }),
     ...rows.filter((t) => t.status === 'verified').map((t) => `${t.id} verified, waiting for review: **${t.title}**${checkedTag(t)}`),
     ...rows.filter((t) => t.status === 'open' && kids(t).length && kids(t).every((c) => !open(c)))
       .map((t) => `${t.id} every child is done — is the goal reached? **${t.title}**`),

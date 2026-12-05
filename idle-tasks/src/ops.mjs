@@ -363,13 +363,18 @@ function commitAt(cwd) {
 
 // The configured commands, run where the work is. → what ran, and what failed when not green.
 function runChecks(task, worktree) {
-  const cwd = worktree && existsSync(worktree) ? worktree : workdir();
+  if (worktree && !existsSync(worktree)) return { unrun: `the recorded worktree ${worktree} does not exist` };
+  const cwd = worktree ?? workdir();
   const ran = checksFor(task.project);
   const commits = [commitAt(cwd)];
   const env = { ...process.env, IDLE_TASK_ID: task.id, IDLE_TASK_SCOPE: (task.scope ?? []).join(' ') };
   for (const command of ran) {
     const run = spawnSync(command, { shell: true, cwd, env, encoding: 'utf8', timeout: CHECK_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 });
     commits.push(commitAt(cwd));
+    if (run.error || run.status === null) {
+      const why = run.error ? (run.error.code ?? run.error.message) : run.status === null ? `stopped by ${run.signal}` : `exited ${run.status}`;
+      return { unrun: `\`${command}\` ${why}\n${`${run.stdout ?? ''}${run.stderr ?? ''}`.trim().slice(-300)}` };
+    }
     if (run.status === 0) continue;
     const raw = `${run.stdout ?? ''}${run.stderr ?? ''}`.trim();
     const lines = raw ? raw.split('\n') : [];
@@ -388,7 +393,7 @@ function runChecks(task, worktree) {
     const snippet = highlights.length
       ? `${highlights.join('\n').slice(0, 240)}\n…\n${tailLines.join('\n').slice(-350)}`
       : tailLines.join('\n').slice(-600);
-    return { failed: `\`${command}\` ${run.error ? `did not run (${run.error.code ?? run.error.message})` : `exited ${run.status}`}\n${snippet}${logNote}` };
+    return { failed: `\`${command}\` exited ${run.status}\n${snippet}${logNote}` };
   }
   const moved = commits.filter((c, i) => i === 0 || c?.replace('+dirty', '') !== commits[i - 1]?.replace('+dirty', ''));
   return { checked: { ran, ...(moved.length === 1 ? { commit: commits[0] } : { commits: moved }), in: cwd } };
@@ -402,10 +407,14 @@ export async function runOp(op, input, ctx) {
   // The worktree is usually recorded once, on the root; a task may name its own.
   const lineage = await withStore((s) => s.lineage(result.id));
   const where = lineage.reverse().find((t) => Object.hasOwn(t.metadata ?? {}, 'worktree'));
-  const { failed, checked } = runChecks(result, where?.metadata.worktree);
+  const { failed, unrun, checked } = runChecks(result, where?.metadata.worktree);
   return withStore(async (s) => {
     const task = await load(s, result.id);
     if (task.status !== 'submitted' || task.metadata?.[ATTEMPT] !== result.metadata?.[ATTEMPT]) return task;
+    if (unrun) {
+      await append(s, task.id, 'verdict', `checks could not run — ${unrun}`, 'idle');
+      return load(s, task.id);
+    }
     if (failed) {
       await append(s, task.id, 'verdict', `checks failed — ${failed}`, 'idle');
       await s.bump(task.id, 'check_failures');
