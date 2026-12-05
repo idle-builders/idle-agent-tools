@@ -32,10 +32,10 @@
     "pglite",
     "postgres"
   ],
-  "homepage": "https://github.com/ambrovia/idle-agent-tools/tree/main/idle-tasks",
+  "homepage": "https://github.com/idle-builders/idle-agent-tools/tree/main/idle-tasks",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ambrovia/idle-agent-tools.git",
+    "url": "git+https://github.com/idle-builders/idle-agent-tools.git",
     "directory": "idle-tasks"
   }
 }
