@@ -1,7 +1,7 @@
 {
   "name": "idle-tasks",
   "description": "The record of work for agents: tasks that nest into trees, and memories (decisions, assumptions, taste, and retros). Four operations over MCP and the idle CLI; the system runs your project's checks when a task is submitted. PGlite locally, any Postgres when shared. Bring your own workflow; with idle-skills it also hands builders and reviewers their evidence, and keeps self-improve's retro notes on each task.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "author": {
     "name": "Ambrovia"
   },
@@ -35,7 +35,7 @@
         "--prefix",
         "/",
         "-y",
-        "idle-agent-tasks@0.3.0",
+        "idle-agent-tasks@0.4.0",
         "mcp"
       ]
     }

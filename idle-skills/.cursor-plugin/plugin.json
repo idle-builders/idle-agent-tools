@@ -1,6 +1,6 @@
 {
   "name": "idle-skills",
-  "version": "0.10.1",
+  "version": "0.11.0",
   "description": "Multi-agent development with your intent kept intact. An interview turns what you want into a goal and a plan you own; the lead breaks it into goals, fresh agents build and review them with validation first, and you contradict what is not done. Works standalone or on a task tracker.",
   "author": {
     "name": "Ambrovia"

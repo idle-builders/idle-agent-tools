@@ -5,7 +5,7 @@
   },
   "metadata": {
     "description": "Idle agent tools: a shared record of work for coding agents, and a multi-agent development workflow that runs with or without it.",
-    "version": "0.10.1"
+    "version": "0.11.0"
   },
   "plugins": [
     {
