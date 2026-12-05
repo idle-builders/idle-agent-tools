@@ -1,5 +1,5 @@
 name: idle-skills
-version: 0.11.0
+version: 1.0.0
 description: Multi-agent development workflow — interview, plan, build, review, PR. Works standalone or on a task tracker.
 author: Ambrovia
 license: Apache-2.0
