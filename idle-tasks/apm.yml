@@ -1,5 +1,5 @@
 name: idle-tasks
-version: 0.4.0
+version: 1.0.0
 description: A shared record of work for coding agents — tasks that nest into trees, and memories (decisions, assumptions, taste, and retros). The idle skill and the skill-load hook; the server itself is npm idle-agent-tasks.
 author: Ambrovia
 license: Apache-2.0
