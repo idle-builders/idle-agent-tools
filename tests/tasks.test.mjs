@@ -176,14 +176,13 @@ test('the brief carries what the task is for; the state shows what needs attenti
   assert.match(state, /no idempotency keys/);
 });
 
-test('with review on, whoever did the work cannot pass it', () => {
+test('with review on, a verified task waits, and anyone may close it — even whoever did the work', () => {
   const { task, create } = sandbox(() => ({ review: true }));
   const root = create('Review policy');
   const work = create('Reviewed work', '--parent', root);
   task('--id', work, '--status', 'claimed', '--by', 'alice');
   assert.equal(task('--id', work, '--status', 'submitted', '--by', 'alice').json.status, 'verified', 'no checks configured, so it waits for review');
-  assert.match(task('--id', work, '--status', 'done', '--by', 'alice').err, /cannot pass its review/);
-  assert.equal(task('--id', work, '--status', 'done', '--by', 'bob').json.status, 'done');
+  assert.equal(task('--id', work, '--status', 'done', '--by', 'alice').json.status, 'done', 'the reviewer said done; the builder closes it');
 });
 
 test('a verified task says what the system ran, on which commit, or that nothing ran — and only the system writes it', () => {

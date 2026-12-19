@@ -79,15 +79,15 @@ when the session has them.
 
 **Say who you are on every call, with `by`**, and no two agents share one — `builder-1/sonnet`,
 `builder-2/sonnet`, `reviewer-1/opus`. The record knows an agent only by this name: two agents with one
-name can renew and submit each other's claims, and a reviewer that looks like the worker is refused.
+name can renew and submit each other's claims.
 
 ## Who makes which move
 
 | You are | You may |
 |---|---|
-| anyone | drop a task |
+| anyone | drop a task; close a `verified` task (`done`) once a reviewer said done — even whoever did the work. The record does not check that a review happened |
 | doing a task | claim it; extend the lease; record memories (`decision`, `assumption`); append feedback; create `proposed` children when it is bigger than it looked; then exactly one of: submit, block with feedback, or release |
-| reviewing | move `verified` to `done`, or back to `open` with the blocking findings — never for work you did, and never leave it where it was: what needs it waits for `done` |
+| reviewing | judge `verified` work you did not do: move it to `done`, or back to `open` with the blocking findings — never leave it where it was: what needs it waits for `done` |
 | planning a tree | create and edit tasks; accept a proposal (`open`) or decline it (`archived`); unblock; mark a parent `done`; record `retro` memories; supersede memories; archive |
 | the human | everything above, and alone: decide what a task is for and how far it goes, contradict a `done` |
 
@@ -128,8 +128,9 @@ Propose each step, show what you would write, and write only what the maintainer
   `{ "checks": { "<project>": ["npm run verify"] }, "review": true }`. The project is the repository
   folder's name; `idle doctor` prints it and the checks it found. A wrong key means no checks, silently.
   They run on the machine that submits, in the worktree recorded on the task or the nearest task above it
-  (`meta: {"worktree": …}`). `review` makes a verified task wait for someone who did not do the work. A
-  shared database only when the maintainer brings one.
+  (`meta: {"worktree": …}`). `review` holds a verified task until someone closes it; the reviewer, who
+  did not do the work, gives the verdict, and once it is done anyone may close it. A shared database only
+  when the maintainer brings one.
 
 ## Starting a worker
 
