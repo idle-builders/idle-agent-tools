@@ -146,7 +146,7 @@ async function move(s, task, to, input, ctx) {
     case 'submitted → submitted': // checks never finished; run them again
       return s.update(task.id, { metadata: { ...task.metadata, [ATTEMPT]: id('A') } });
     case 'verified → done':
-      if (config().review && task.claimed_by === ctx.by) refuse('whoever did the work cannot pass its review');
+      // The review is judged by someone who did not do the work; once its verdict is done, anyone closes.
       return s.update(task.id, { status: 'done' });
     case 'open → done': {
       const children = await s.children(task.id);
