@@ -37,7 +37,7 @@ As an MCP server (stdio), in any harness:
 }
 ```
 
-`checks` are run by the system when a task in that project is submitted. `review` makes a verified task wait for a review by someone who did not do the work; once it says done, anyone may close it. `database` switches from the local PGlite folder to a shared Postgres. The project label is the repository's name, so every clone and worktree lands on the same tasks.
+`checks` are run by the system when a task in that project is submitted. `review` holds a verified task until someone closes it: a reviewer who did not do the work gives the verdict, and once it is done anyone may close it — the record does not check that a review happened. `database` switches from the local PGlite folder to a shared Postgres. The project label is the repository's name, so every clone and worktree lands on the same tasks.
 
 ### Linear
 
