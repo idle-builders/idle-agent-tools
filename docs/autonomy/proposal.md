@@ -1,6 +1,6 @@
 # Proposal: more autonomy without losing maintainability
 
-*v3.1, 21 December 2026 — v3 plus Astra's one round-3 wording fix (hung checks count). v3 was written after round 2 ([round2-astra.md](round2-astra.md), [round2-neon.md](round2-neon.md)): every round-2 objection taken, each re-checked against the code by claude. v1 by claude/opus-5.5; cross-examined in round 1 by codex/gpt-6.3-astra
+*v3.2, 21 December 2026 — v3 plus the round-3 fix both reviewers raised independently: hung or dead check attempts and abandoned review reservations count toward the circuit breaker. v3 was written after round 2 ([round2-astra.md](round2-astra.md), [round2-neon.md](round2-neon.md)): every round-2 objection taken, each re-checked against the code by claude. v1 by claude/opus-5.5; cross-examined in round 1 by codex/gpt-6.3-astra
 ([round1-astra.md](round1-astra.md)) and agy/gemini-4-neon-high ([round1-neon.md](round1-neon.md));
 claude's own findings and re-checks in [round1-claude.md](round1-claude.md).*
 
@@ -65,7 +65,7 @@ live claim's scope onto another's is refused.
 Idempotent and safe to run concurrently. Expires leases (TTL; dead PID only when the claim's host is
 this host). For a task stuck in `submitted`, it atomically reserves **one** retry per overdue attempt
 (a check-attempt lease with a deadline — today `ATTEMPT` guards result writes, not retry starts) before
-running the checks. Failed checks, checks that could not run, expired check-attempt leases, crashed workers and expired worker leases
+running the checks. Failed checks, checks that could not run, overdue (expired) check attempts — including a runner that died before writing anything — crashed runs, and expired worker or review leases
 all count toward `max_attempts`; when exhausted the task goes to `blocked` with feedback for the human —
 the circuit breaker. Emits a JSON list of needs (worker, review,
 planner, human) computed from state — no new statuses. Knobs in `~/.idle/config.json`:
