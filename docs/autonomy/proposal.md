@@ -1,6 +1,6 @@
 # Proposal: more autonomy without losing maintainability
 
-*v4.1, 21 December 2026. v3.2 was agreed by all three agents (claude/opus-5.5, codex/gpt-6.3-astra,
+*v4.2, 21 December 2026 — v4.1 plus Astra's two round-6 fixes (renew live launches in tick; corrected diff rationale). v3.2 was agreed by all three agents (claude/opus-5.5, codex/gpt-6.3-astra,
 agy/gemini-4-neon-high) after four rounds. The maintainer then pushed back; v4 took their words; v4.1
 takes every round-5 objection ([round5-astra.md](round5-astra.md), [round5-neon.md](round5-neon.md)),
 each checked by claude against the code and the installed CLIs. Both reviewers said tiny is achievable.*
@@ -36,8 +36,8 @@ On v3.2:
   reviews it" (`orchestrate/SKILL.md:107`); `/review` is a "fresh agent that did not do the work". The
   only new thing: with launch supporting three harnesses, the lead picks the reviewer's harness different
   from the builder's when it can. No record enforcement, no commit binding.
-- **Diff facts and duplicate detection at submit — cut.** Over-engineered; the reviewer already gets the
-  diff injected and can read it.
+- **Diff facts and duplicate detection at submit — cut.** Over-engineered; `/review` requires reading the
+  whole diff, whether injected or not.
 - **Rule budget — replaced by cleanup.** `/self-improve` only adds (`self-improve/SKILL.md`, "Improve");
   nothing ever removes. Cleanup is the missing half.
 - **Opt-in — no CLI switch.** The maintainer approving the plan in the `/orchestrate` interview *is* the
@@ -60,7 +60,8 @@ unscoped tasks never collide, `ops.mjs:52-56`). (Bugs reproduced on `main`: `ops
 two unscoped claims in one worktree cannot both hold; the existing interactive tests stay green.
 
 ### 2. `idle tick` — *code, small*
-One idempotent pass: free a claim whose launched process is gone (same host only); give the check
+One idempotent pass: renew the reservations of launched builders and reviewers whose process is still
+alive (same host); free a claim whose launched process is gone (same host only); give the check
 `ATTEMPT` a deadline and atomically replace an expired one before retrying; count failed, unrunnable and
 hung check attempts, expired leases and dead builder or reviewer runs, and at `max_attempts` block the
 task for the maintainer. On approved roots (4) it calls `launch` for ready work and for `verified` work
