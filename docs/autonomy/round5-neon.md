@@ -1,0 +1,26 @@
+## Verdicts
+
+| # | AGREE / OBJECT | If OBJECT: reason and the smallest exact change |
+|---|---|---|
+| 1 | OBJECT | Unconditional run-id checks break interactive CLI/MCP callers and [tasks.test.mjs](file:///Users/tg/Development/idle-agent-tools.worktrees/autonomy-proposal/tests/tasks.test.mjs); `overlaps([],[])` is `false` ([ops.mjs:51](file:///Users/tg/Development/idle-agent-tools.worktrees/autonomy-proposal/idle-tasks/src/ops.mjs#L51)), letting unscoped tasks collide. **Change:** require `live` on all claims, check `idle:run` when present (`IDLE_RUN`), and refuse two live claims on one `worktree`. |
+| 2 | OBJECT | Contradicts #4 (`tick` only prints, never launches); `ATTEMPT` ([ops.mjs:145](file:///Users/tg/Development/idle-agent-tools.worktrees/autonomy-proposal/idle-tasks/src/ops.mjs#L145)) lacks an expiry; expired leases and dead/expired review runs aren't counted toward `max_attempts`. **Change:** have `tick` invoke `launch` (max 1 per worktree), expire `ATTEMPT` atomically, and count expired leases and review runs toward `max_attempts`. |
+| 3 | OBJECT | `claim()` refuses `verified` tasks ([records.mjs:25](file:///Users/tg/Development/idle-agent-tools.worktrees/autonomy-proposal/idle-tasks/src/records.mjs#L25), [ops.mjs:90-104](file:///Users/tg/Development/idle-agent-tools.worktrees/autonomy-proposal/idle-tasks/src/ops.mjs#L90-L104)), blocking reviewer launches; shell-string templates break on multi-KB `{prompt}`; `input.by` overrides `IDLE_BY` ([context.mjs:24](file:///Users/tg/Development/idle-agent-tools.worktrees/autonomy-proposal/idle-tasks/src/context.mjs#L24)). **Change:** add a `verified` review lease (same run-id/pid/host/log/expiry fields), use argv-array templates with `cwd: worktree` + `IDLE_PROJECT_DIR`, and authorize launched calls via `IDLE_RUN`. |
+| 4 | AGREE | |
+| 5 | OBJECT | Weekly run exists ([sidecar.json](file:///Users/tg/Development/idle-agent-tools.worktrees/autonomy-proposal/idle-skills/sidecars/weekly-self-improve/sidecar.json), [weekly-self-improve.toml](file:///Users/tg/Development/idle-agent-tools.worktrees/autonomy-proposal/idle-skills/.codex/automations/weekly-self-improve.toml)), but removing "unused recently" rules risks deleting rare safety invariants, and counters ([ops.mjs:64](file:///Users/tg/Development/idle-agent-tools.worktrees/autonomy-proposal/idle-tasks/src/ops.mjs#L64)) aren't shown in `show --state` ([views.mjs:70-116](file:///Users/tg/Development/idle-agent-tools.worktrees/autonomy-proposal/idle-tasks/src/views.mjs#L70-L116)). **Change:** prune only duplicate, contradicted, or stale-path rules; drop cleanup tasks `proposed`; show non-zero counters in `show --state` (1 line). |
+| 6 | OBJECT | `/orchestrate`-only misses unattended `tick`/`launch`. **Change:** pick a harness different from the builder's recorded `harness` inside `launch` (2 lines), plus the `/orchestrate` line. |
+
+## Cuts that were load-bearing
+
+- **Review reservations on `verified` tasks** (silently dropped): without them, `launch` cannot reserve reviewers ([records.mjs:25](file:///Users/tg/Development/idle-agent-tools.worktrees/autonomy-proposal/idle-tasks/src/records.mjs#L25)) and `tick` spawns duplicates every pass.
+- **Launched self-close & clean-commit guard** (~4 lines, [ops.mjs:148](file:///Users/tg/Development/idle-agent-tools.worktrees/autonomy-proposal/idle-tasks/src/ops.mjs#L148)): [idle/SKILL.md:83](file:///Users/tg/Development/idle-agent-tools.worktrees/autonomy-proposal/idle-tasks/skills/idle/SKILL.md#L83) lets anyone close `verified → done`, and `runChecks` verifies `+dirty` trees ([ops.mjs:360](file:///Users/tg/Development/idle-agent-tools.worktrees/autonomy-proposal/idle-tasks/src/ops.mjs#L360)). Scoping both to `IDLE_RUN` keeps [tasks.test.mjs:179,219](file:///Users/tg/Development/idle-agent-tools.worktrees/autonomy-proposal/tests/tasks.test.mjs#L179) green while stopping unattended builders from self-closing or closing dirty/moved trees.
+
+*(Integration-before-parent, diff stamps, and rule budget are safe cuts: [orchestrate/SKILL.md:95-96,138-139](file:///Users/tg/Development/idle-agent-tools.worktrees/autonomy-proposal/idle-skills/skills/orchestrate/SKILL.md#L95-L96), [inject.mjs:279-284](file:///Users/tg/Development/idle-agent-tools.worktrees/autonomy-proposal/idle-tasks/hooks/inject.mjs#L279-L284).)*
+
+## Template check for change 3
+
+- **claude:** flags valid (`claude --help`), but no `-C` flag (`cwd: worktree` required); add `--permission-prompts none` and `--` before `{prompt}`.
+- **codex:** flags valid (`codex exec --help`), but `-s workspace-write` blocks writes outside `{worktree}` — breaking worktree `.git` and `~/.idle` ([store.mjs:8-10](file:///Users/tg/Development/idle-agent-tools.worktrees/autonomy-proposal/idle-tasks/src/store.mjs#L8-L10)) without `--add-dir`; drop hardcoded `-m gpt-6.3-astra`.
+- **agy:** `{permissions}` is undefined; `agy --help` has `--mode auto` (or concrete `--settings` path for headless shell allow-list); `--print-timeout 0` is already default (`0s`); place flags before `-p {prompt}` (Go `flag` style).
+- **One code path:** yes — argv-array templates with placeholder substitution, `cwd: worktree`, `detached: true`, and log-file stdio (~30 lines).
+
+## Final: OBJECT
