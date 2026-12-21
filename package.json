@@ -21,7 +21,7 @@
   ],
   "scripts": {
     "test": "node --test tests/*.test.mjs",
-    "test:linear": "IDLE_TEST_BACKEND=linear node --test tests/tasks.test.mjs",
+    "test:linear": "IDLE_TEST_BACKEND=linear node --test tests/tasks.test.mjs tests/autonomy.test.mjs",
     "check:opencode-plugin": "node --check idle-skills/.opencode/plugins/pipeline.js && node --check idle-tasks/.opencode/plugins/idle.js",
     "check:codex-installer": "bash -n scripts/install-codex.sh",
     "check:installers": "for f in scripts/install-*.sh; do bash -n \"$f\" || exit 1; done",

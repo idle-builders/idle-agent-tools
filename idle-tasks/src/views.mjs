@@ -43,7 +43,7 @@ export async function brief(s, task) {
   const projectMemory = (await s.projectMemories(task.project)).filter((m) => m.status === 'active' && m.kind !== 'retro').reverse();
   const needs = await s.tasks(task.needs);
   const where = Object.fromEntries(Object.entries(Object.assign({}, ...line.map((t) => t.metadata))) // root first, so a task's own entries win
-    .filter(([k]) => !k.startsWith('idle:') && !['check_failures', 'review_bounces', 'reopens'].includes(k)));
+    .filter(([k]) => !k.startsWith('idle:') && !['check_failures', 'review_bounces', 'reopens', 'strikes'].includes(k)));
   return [
     // Stable project and root context first (maximises prompt-cache prefix hits across spawns and retries).
     section('What this is for', bullets(ancestors, (t) => `**${t.title}** — ${firstLine(t.goal)}`)),
@@ -95,6 +95,10 @@ export async function state(s, root) {
       .map((t) => `${t.id} is bound by a superseded memory — re-plan: **${t.title}**`),
   ];
   const feedback = rows.filter((t) => open(t) && t.feedback);
+  const COUNTERS = { check_failures: 'failed checks', review_bounces: 'came back from review', reopens: 'reopened', strikes: 'runs or checks that never finished' };
+  const tries = rows.map((t) => [t, Object.entries(COUNTERS).filter(([k]) => Number(t.metadata?.[k]) > 0).map(([k, label]) => `${t.metadata[k]} ${label}`)])
+    .filter(([, counts]) => counts.length);
+  const where = (c) => { const r = c.metadata?.['idle:run']; return r?.harness ? ` (${r.harness} on ${r.host}${r.log ? `, log ${r.log}` : ''})` : ''; };
   const done = rows.filter((t) => t.status === 'done').sort((a, b) => b.updated_at - a.updated_at).slice(0, 10);
 
   return [
@@ -104,7 +108,8 @@ export async function state(s, root) {
     section('Feedback from the work', feedback.map((t) => `**${t.id} ${t.title}**\n${t.feedback}`).join('\n')),
     section('Tree', `\`\`\`\n${tree(rows)}\n\`\`\``),
     section('Ready to claim', bullets(ready, (t) => `${t.id} ${t.title}`)),
-    section('Live claims', bullets(claims, (c) => `${c.id} ${c.claimed_by} — ${c.scope.join(', ') || 'no scope'}`)),
+    section('Live claims', bullets(claims, (c) => `${c.id} ${c.claimed_by}${where(c)} — ${c.scope.join(', ') || 'no scope'}`)),
+    section('Attempts', bullets(tries, ([t, counts]) => `${t.id} ${t.title}: ${counts.join(', ')}`)),
     section('Recently done — contradict what is not', bullets(done, (t) => `${t.id} **${t.title}** — ${firstLine(t.goal)}${checkedTag(t)}`)),
     section('Project memory', bullets(projectMemory, formatStateMemory)),
     section('Decisions in force', bullets(memories, formatStateMemory)),

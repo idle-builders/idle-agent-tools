@@ -50,10 +50,23 @@ Improvements land where the agents that met the friction would have read them:
 Make each improvement the smallest that removes the friction, and keep what is working. Commit each on its
 own, with the evidence in the message, so it can be reverted alone, and report what changed and why.
 
+## Clean up
+
+Improving only adds; this is the other half. Remove what is demonstrably redundant: a rule, preference or
+memory that duplicates another, contradicts a later one, or names a path, command or tool that is gone.
+Being unused lately is no evidence — a rare safety rule looks unused until the day it matters, so it
+stays. Retire memories by superseding them; edit files in commits of their own, each saying what it
+removed and why.
+
+The code gets the same look: dead code, helpers duplicated across files, files that keep growing. Each
+becomes found work: a task of its own for the maintainer, named in the report. Where the record keeps
+counts of failed checks, bounced reviews and abandoned runs, they point at the places work keeps
+failing.
+
 ## Weekly routine
 
 Look back on the work finished or stalled since the last pass — where work is tracked, the tracker's
-skill says how to find it — then improve as above, and report what changed.
+skill says how to find it — then improve and clean up as above, and report what changed.
 
 ## Target
 

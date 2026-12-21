@@ -57,7 +57,9 @@ anything is built; and **their words**, verbatim.
 ## Plan
 
 The work runs on an active plan. Write it before anything is built, show it to the maintainer next to
-their words, and build against it. When the work shows the plan is wrong, change the plan first and say
+their words, ask them to approve it, and build against it. Their approval is what lets the work run
+without them: record it with the work, in their words and with when they gave it — nothing else
+switches it on. When the work shows the plan is wrong, change the plan first and say
 what changed.
 
 The plan says how the goal will be reached: the shape of the change and, where it matters, the technical
@@ -104,7 +106,10 @@ plan, the decisions in force, what to read, and where the work happens. If somet
 and the brief lacks it, add it before you spawn.
 
 Tell every agent who it is, with a name no other agent in the work has — `builder-1/<model>`,
-`builder-2/<model>`, `reviewer-1/<model>`. The agent that built a piece never reviews it.
+`builder-2/<model>`, `reviewer-1/<model>`. The agent that built a piece never reviews it; when more than
+one harness is available, the reviewer runs in a different one than the builder. When the tracker can
+start sessions itself, dispatch through it, so the work is recorded where it runs and keeps moving when
+you are gone.
 
 Choose how the work runs:
 
@@ -116,8 +121,8 @@ Choose how the work runs:
 - **Swarm** — many agents on many small pieces of the same shape. Only when each piece is independent
   and can be checked on its own, deterministically. Cost grows with every agent.
 
-For a large piece of work, propose the pattern to the maintainer — why, and what it costs — and let them
-challenge it before you start.
+For a large piece of work, choose the pattern, record the choice and its cost as a decision, and go on;
+the maintainer sees it in your report and can contradict it.
 
 Record the worktree and the commit it was cut from with the work: checks run there and reviewers get
 the diff from it. Tracker ids never go in branches, commits or PRs; name them from the title.
