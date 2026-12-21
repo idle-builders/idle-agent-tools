@@ -1,6 +1,6 @@
 # Proposal: review depth by risk and relevance, and a click to approve
 
-*v3, 21 December 2026 — every round-2 objection taken ([gates2-astra.md](gates2-astra.md), [gates2-neon.md](gates2-neon.md)). v1 by claude/opus-5.5; cross-examined in round 1 by codex/gpt-6.3-astra
+*v3.1, 21 December 2026 — v3 plus Astra's round-3 wording fix (parents stay open); every round-2 objection taken ([gates2-astra.md](gates2-astra.md), [gates2-neon.md](gates2-neon.md)). v1 by claude/opus-5.5; cross-examined in round 1 by codex/gpt-6.3-astra
 ([gates1-astra.md](gates1-astra.md)) and agy/gemini-4-neon-high ([gates1-neon.md](gates1-neon.md)).
 Host research in [approve-hosts.md](approve-hosts.md).*
 
@@ -72,7 +72,7 @@ the root and wherever a part is more consequential than its root. Unrated work b
   parent's `open → done`.
 - **Pushback.** A claim, launch or close that misses its gate is refused with what is missing, e.g.
   *"T-x is high risk: the maintainer approves the result — `idle approve T-x --result --ask` gives them
-  a link"*. A close that only lacks the human approval leaves the task `verified`.
+  a link"*. A close that only lacks human approval leaves a leaf `verified` or a parent `open`.
 - **tick** launches reviewers only while an agent review is missing; when only the maintainer's decision
   remains it reports `needs: maintainer` and strikes nothing. For rated roots a satisfied plan gate
   replaces `meta.approved` for `tick --launch`, and rated work runs with `review` off; unrated roots
