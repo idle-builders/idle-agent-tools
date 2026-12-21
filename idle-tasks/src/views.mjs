@@ -20,6 +20,9 @@ export function tree(rows) {
 // Where a launched run works, so others can find it: ` (claude on host, log …)`.
 export const whereRuns = (run) => (run?.harness ? ` (${run.harness} on ${run.host}${run.log ? `, log ${run.log}` : ''})` : '');
 
+// The nearest rating on a lineage (root first), and where it was set.
+const rated = (line, key, label) => { const t = [...line].reverse().find((r) => r.metadata?.[key]); return t ? `${label} ${t.metadata[key]}${t === line.at(-1) ? '' : ` (from ${t.id})`}` : ''; };
+
 const kindTag = (m) => (m.kind && m.kind !== 'decision' ? ` [${m.kind}]` : '');
 const rejectedTag = (m) => (m.rejected?.length ? ` (rejected: ${m.rejected.join(', ')})` : '');
 const formatBriefMemory = (m) => `${m.id}${kindTag(m)}: ${m.summary}${m.details ? ` — ${firstLine(m.details)}` : ''}${rejectedTag(m)}`;
@@ -64,6 +67,7 @@ export async function brief(s, task) {
     section('Scope', bullets(task.scope, (s) => `\`${s}\``)),
     section('Builds on', bullets(needs, (n) => `${n.id} [${n.status}] **${n.title}** — ${firstLine(n.goal)}`)),
     section('Checked', checkedLine(task)),
+    section('Review depth', [rated(line, 'idle:relevance', 'relevance'), rated(line, 'idle:risk', 'risk')].filter(Boolean).join(' · ')),
     section('Why it came back', task.verdict),
     '\nThe goal is the contract; the signs and the checks only help you tell. Done means the goal is reached.\n',
   ].join('').trimStart();

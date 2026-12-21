@@ -54,13 +54,19 @@ Keep going until you could explain the goal back and they would agree. Write dow
 true when it is done, and why; **How it is used** — how someone would use the result, written before
 anything is built; and **their words**, verbatim.
 
+Rate what is at stake, and say why in the plan. **Relevance**, how much the plan matters: low, medium,
+or high. **Risk**, how much the result could hurt if it is wrong: low, medium, or high. They set how deep
+the review goes. Low relevance: build. Medium: another agent reviews the plan first. High: the
+maintainer approves the plan. Low and medium risk: an agent that did not build it reviews the result.
+High: an agent reviews it, then the maintainer tries it — write them how to try it and what to look for,
+and ask for their approval. Rate a part on its own where it is more consequential than the whole.
+
 ## Plan
 
 The work runs on an active plan. Write it before anything is built, show it to the maintainer next to
-their words, ask them to approve it, and build against it. Their approval is what lets the work run
-without them: record it with the work, in their words and with when they gave it — nothing else
-switches it on. When the work shows the plan is wrong, change the plan first and say
-what changed.
+their words, and build against it. Who approves the plan follows its relevance; when the maintainer
+approves it, record that with the work, in their words and with when they gave it. When the work shows
+the plan is wrong, change the plan first and say what changed.
 
 The plan says how the goal will be reached: the shape of the change and, where it matters, the technical
 shape — the contracts between parts, the data, the order things land in. For each goal it says how it

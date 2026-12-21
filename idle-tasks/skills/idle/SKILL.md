@@ -65,7 +65,7 @@ proposed → open → claimed → submitted → verified → done
 
 ## Operations
 
-Four, offered as MCP tools and as the `idle` command with the same names and inputs. Use the tools
+Five, offered as MCP tools and as the `idle` command with the same names and inputs. Use the tools
 when the session has them.
 
 | | |
@@ -73,6 +73,7 @@ when the session has them.
 | `task` | Create or update. Without `id` it creates — after searching: if similar live tasks exist it returns them instead, and `confirm` creates anyway. With `id` it changes fields, moves the task with `status`, appends `feedback`, `verdict`, or `outcome`. |
 | `memory` | Create or update, the same way (`--kind decision\|assumption\|taste\|retro`, `--summary`, `--details`, `--rejected`; omit `--task` for standing project-wide memory). `superseded-by` retires one. |
 | `show` | One task or memory. `brief`: what a worker starts from. `state`: the whole tree it belongs to — what needs attention, feedback, tree, ready, claims, recently done, project memory, decisions & assumptions, retro, outcome. |
+| `approve` | A verdict on a plan (`plan`) or a result (`result`): approve, or `reject` with a `note`. On rated work this is how a review is recorded; a result approval that completes the gate closes the work. `ask` asks the maintainer instead and returns a link to a one-shot page where they click Approve or Reject. |
 | `list` | Root tasks of this project; with `root` one of them as a tree; with `ready` what can be claimed; with `memories` project-wide memory (or with `root` a tree's memories, with `all` or `kind` memories across the project); with `search` matching tasks, outcomes and memories across the project. |
 
 `idle help <operation>` lists every input.
@@ -87,7 +88,7 @@ name can renew and submit each other's claims.
 |---|---|
 | anyone | drop a task; close a `verified` task (`done`) once a reviewer said done — even whoever did the work. The record does not check that a review happened |
 | doing a task | claim it; extend the lease; record memories (`decision`, `assumption`); append feedback; create `proposed` children when it is bigger than it looked; then exactly one of: submit, block with feedback, or release |
-| reviewing | judge `verified` work you did not do: move it to `done`, or back to `open` with the blocking findings — never leave it where it was: what needs it waits for `done` |
+| reviewing | judge `verified` work you did not do: `approve --result`, or `approve --result --reject --note` with the blocking findings (on unrated work, moving it to `done` or back to `open` does the same) — never leave it where it was: what needs it waits for `done` |
 | planning a tree | create and edit tasks; accept a proposal (`open`) or decline it (`archived`); unblock; mark a parent `done`; record `retro` memories; supersede memories; archive |
 | the human | everything above, and alone: decide what a task is for and how far it goes, contradict a `done` |
 
@@ -108,14 +109,16 @@ before dispatching. This is where their pieces live:
 | a decision or assumption on the whole piece of work | `memory --task <root>` |
 | a standing preference | `memory --kind taste`, no `--task`; every brief carries it |
 | the worktree and the commit it was cut from | the root's `meta: {"worktree": …, "since": …}` |
-| the maintainer's approval of the plan | the root's `meta: {"approved": "<their words, and when>"}` — what lets `idle tick --launch` run it |
+| relevance and risk | `task --relevance low\|medium\|high --risk low\|medium\|high` on the root, and on any part more consequential than its root |
+| a review of the plan | `approve <root> --plan` by an agent other than its author (`--reject --note` to send it back) |
+| the maintainer's approval of the plan or the result | `approve <id> --plan --ask` or `--result --ask`: give them the link it returns. On unrated work the root's `meta: {"approved": "<their words, and when>"}` still lets `idle tick --launch` run it |
 | dispatching a builder or a reviewer | `idle launch <id>` — the reviewer in another harness than the builder |
 | counts of failed checks, bounced reviews, runs that never finished | Attempts in `show --state` |
 | where the work stands | `show --state` |
 | the brief | `show --brief`; the lead spawns with it as the prompt |
 | a builder taking the task | claim it, before the first edit |
 | handing back: done / bigger than it looked / blocked | submit (the checks run) / `proposed` children, then release / block with feedback |
-| the review verdict | `verified` → `done`, or back to `open` with the blocking findings |
+| the review verdict | `approve --result`, or `approve --result --reject --note` with the blocking findings |
 | work found along the way | a new root task, dropped and left for the maintainer |
 | a retro note | a `retro` memory on the root (`memory --task <root> --kind retro`), its `summary` naming the kind |
 | earlier retros and evidence | `list --memories --kind retro --all`, the interviews on root tasks, superseded memories, `outcome` |
@@ -150,6 +153,30 @@ by a `by` it passes, and no one else can submit, renew, release or block its cla
 cannot close its own task, and launched work closes only at the clean commit its checks passed.
 
 By hand in any harness: `IDLE_BY=builder-2/sonnet <harness> "$(idle show <id> --brief)"`.
+
+## Review depth
+
+How much review work gets follows what is at stake. **Relevance** — how much the plan matters — decides
+who reviews the plan before work under it starts; **risk** — how much the result can hurt — decides who
+reviews the result before it is done. The record holds it: a claim, launch or close that skipped its gate
+is refused with what is missing.
+
+| | plan | result |
+|---|---|---|
+| **low** | nothing | an agent other than the builder (a subagent will do) |
+| **medium** | an agent other than the plan's author | an agent other than the builder; `launch` prefers another harness |
+| **high** | the maintainer | an agent review, then the maintainer, having tried it |
+
+The plan's relevance is the nearest one up the tree, and one approval of a plan covers everything under
+it. Risk binds the task it is set on: under a `high` task, parts get the medium gate and the maintainer
+decides on the rated task itself, a parent included. An approval counts for what it saw — the goal and
+plan, or the submission and its checked commit — so changing either asks again. Unrated work is not
+gated: it behaves as it always did. Rated work is reviewed whether `review` is on or off.
+
+The maintainer approves with a click: `approve <id> --result --ask` returns a link to a page on this
+machine showing what they are deciding — for a result, how it is used and the steps to try it (pass them
+in `--note`), what changed, the checks and the agent review. One click records it; the link works once,
+for a day.
 
 ## Unattended
 
