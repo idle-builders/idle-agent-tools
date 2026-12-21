@@ -58,8 +58,8 @@ Rate what is at stake, and say why in the plan. **Relevance**, how much the plan
 or high. **Risk**, how much the result could hurt if it is wrong: low, medium, or high. They set how deep
 the review goes. Low relevance: build. Medium: another agent reviews the plan first. High: the
 maintainer approves the plan. Low and medium risk: an agent that did not build it reviews the result.
-High: an agent reviews it, then the maintainer tries it — write them how to try it and what to look for,
-and ask for their approval. Rate a part on its own where it is more consequential than the whole.
+High: the maintainer tries it — write them how to try it and what to look for, and ask for their
+approval. Rate a part on its own where it is more consequential than the whole.
 
 ## Plan
 

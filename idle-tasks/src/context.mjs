@@ -21,11 +21,8 @@ export function project() {
 }
 
 export function context(input = {}, fallbackBy) {
-  // A session idle launched is known by the run it was started as, never by a name it passes.
-  const run = process.env.IDLE_RUN || null;
   return {
-    by: (run && process.env.IDLE_BY) || (input.by ?? process.env.IDLE_BY ?? fallbackBy ?? userInfo().username),
-    run,
+    by: input.by ?? process.env.IDLE_BY ?? fallbackBy ?? userInfo().username,
     project: input.project ?? project(),
   };
 }

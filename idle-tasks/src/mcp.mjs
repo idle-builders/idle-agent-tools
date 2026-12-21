@@ -39,7 +39,7 @@ const tools = OPS.filter((op) => !op.cliOnly).map((op) => ({
 const reviewOn = () => { try { return JSON.parse(readFileSync(join(home(), 'config.json'), 'utf8')).review === true; } catch { return false; } };
 
 // For hosts with no session hook (Codex, Antigravity): the note the session-start hook gives.
-const instructions = () => `This project tracks its work in idle-tasks, the record of work. When you lead or do work with the workflow skills (/orchestrate, /build, /review, /design), load the \`idle-tasks:idle\` skill and keep their pieces in the record, as its "With the workflow skills" section says.${reviewOn() ? '' : ' Review is off on this machine, so unrated submitted work becomes done without one: ask the maintainer to set "review": true in ~/.idle/config.json before unrated work is submitted. Work rated with --risk is always reviewed.'}`;
+const instructions = () => `This project tracks its work in idle-tasks, the record of work. When you lead or do work with the workflow skills (/orchestrate, /build, /review, /design), load the \`idle-tasks:idle\` skill and keep their pieces in the record, as its "With the workflow skills" section says.${reviewOn() ? '' : ' Review is off on this machine, so unrated submitted work becomes done without one: ask the maintainer to set "review": true in ~/.idle/config.json before unrated work is submitted. Rated work is always reviewed.'}`;
 
 export function serve() {
   const session = randomBytes(3).toString('hex');

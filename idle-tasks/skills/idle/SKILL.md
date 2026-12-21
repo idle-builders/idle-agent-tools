@@ -111,9 +111,9 @@ before dispatching. This is where their pieces live:
 | the worktree and the commit it was cut from | the root's `meta: {"worktree": …, "since": …}` |
 | relevance and risk | `task --relevance low\|medium\|high --risk low\|medium\|high` on the root, and on any part more consequential than its root |
 | a review of the plan | `approve <root> --plan` by an agent other than its author (`--reject --note` to send it back) |
-| the maintainer's approval of the plan or the result | `approve <id> --plan --ask` or `--result --ask`: give them the link it returns. On unrated work the root's `meta: {"approved": "<their words, and when>"}` still lets `idle tick --launch` run it |
-| dispatching a builder or a reviewer | `idle launch <id>` — the reviewer in another harness than the builder |
-| counts of failed checks, bounced reviews, runs that never finished | Attempts in `show --state` |
+| the maintainer's approval of the plan or the result | `approve <id> --plan --ask` or `--result --ask`: give them the link it returns |
+| dispatching a builder or a reviewer | `idle launch <id>` — a reviewer in another harness than the builder |
+| counts of failed checks, bounced reviews, failures in a row | Attempts in `show --state` |
 | where the work stands | `show --state` |
 | the brief | `show --brief`; the lead spawns with it as the prompt |
 | a builder taking the task | claim it, before the first edit |
@@ -138,19 +138,17 @@ Propose each step, show what you would write, and write only what the maintainer
   did not do the work, gives the verdict, and once it is done anyone may close it. A shared database only
   when the maintainer brings one.
 - **Unattended work.** `idle tick --launch` on the host's scheduler (a scheduled task, `/loop`, cron, a
-  Codex automation), every few minutes, from the repository root. It needs `"review": true`. Optional
-  knobs in the same file: `max_attempts` (default 3), `max_concurrency` (default 1), and `harnesses` to
-  override or add a harness's command.
+  Codex automation), every few minutes, from the repository root. It runs rated work only. Optional
+  knobs in the same file: `max_attempts` (default 3), and `harnesses` to override or add a harness's
+  command.
 
 ## Starting a worker
 
 A worker needs nothing but its brief. `idle launch <id>` starts one in the background — a builder for a
-ready task, a reviewer for a verified one — in `claude`, `codex` or `agy` (`--harness`; a reviewer goes to
-another harness than the builder's when there is one). It claims first, starts the harness in the task's
-worktree with the brief, and records the run on the task: `show --state` lists where each claim runs and
-its log. The run's identity is set for it (`IDLE_BY`, `IDLE_RUN`): a launched run is known by its run, not
-by a `by` it passes, and no one else can submit, renew, release or block its claim. A launched builder
-cannot close its own task, and launched work closes only at the clean commit its checks passed.
+ready task, a reviewer for a plan or a result waiting for one — in `claude`, `codex` or `agy`
+(`--harness`; a reviewer goes to another harness than the builder's when there is one). It claims first,
+starts the harness in the task's worktree with the brief and its own name in `IDLE_BY`, and records the
+run on the task: `show --state` lists where each claim runs and its log.
 
 By hand in any harness: `IDLE_BY=builder-2/sonnet <harness> "$(idle show <id> --brief)"`.
 
@@ -165,30 +163,31 @@ is refused with what is missing.
 |---|---|---|
 | **low** | nothing | an agent other than the builder (a subagent will do) |
 | **medium** | an agent other than the plan's author | an agent other than the builder; `launch` prefers another harness |
-| **high** | the maintainer | an agent review, then the maintainer, having tried it |
+| **high** | the maintainer | the maintainer, having tried it |
 
 The plan's relevance is the nearest one up the tree, and one approval of a plan covers everything under
-it. Risk binds the task it is set on: under a `high` task, parts get the medium gate and the maintainer
-decides on the rated task itself, a parent included. An approval counts for what it saw — the goal and
-plan, or the submission and its checked commit — so changing either asks again. Unrated work is not
-gated: it behaves as it always did. Rated work is reviewed whether `review` is on or off.
+it. Risk holds for everything under it too, except that under a `high` task, parts get the medium gate
+and the maintainer decides once, on the rated task itself. Rated work with no risk is low risk. A verdict
+holds for what it judged: a new goal or plan, or a new submission, asks again, and a rejection replaces
+an approval. Unrated work is not gated: it behaves as it always did. Rated work is reviewed whether
+`review` is on or off.
 
 The maintainer approves with a click: `approve <id> --result --ask` returns a link to a page on this
 machine showing what they are deciding — for a result, how it is used and the steps to try it (pass them
-in `--note`), what changed, the checks and the agent review. One click records it; the link works once,
-for a day.
+in `--note`). One click records it; the link works once, for a day, and not after what it asks about
+changes.
 
 ## Unattended
 
-`idle tick` keeps the work moving without anyone starting sessions: it renews the claims of launched runs
-still alive, frees those whose run ended without handing the task back (an exit code is not a hand-back),
-re-runs checks that never finished, and blocks a task for the maintainer once it has failed
-`max_attempts` times — checks failed, reviews bounced, runs or checks that never finished. Unblocking it
-gives a fresh allowance. It prints what needs whom: a worker, a review, the planner, the maintainer.
+`idle tick` keeps the work moving without anyone starting sessions: it renews launched runs still alive,
+frees those that ended without handing the task back or giving a verdict (an exit code is not a
+hand-back), re-runs checks that never finished, and blocks a task for the maintainer once it has failed
+`max_attempts` times in a row — checks failed, reviews rejected, runs that ended. Unblocking it starts
+the count over. It prints what needs whom: a worker, a plan review, a review, the planner, the maintainer.
 
-`idle tick --launch` also starts runs, but only for roots the maintainer approved (`meta: {"approved": …}`
-on the root, recorded by the lead), only for tasks with a goal, only with review on, one per worktree and
-at most `max_concurrency` at once. It never closes a parent: that is the lead's.
+`idle tick --launch` also starts one run, when none is going in the project and no checks are running:
+for rated work with a goal, a reviewer for a plan or a result first, else a builder. Unrated work is
+launched by hand. It never closes a parent: that is the lead's.
 
 ## Target
 

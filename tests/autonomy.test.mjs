@@ -20,20 +20,18 @@ const { spawnSync } = require('node:child_process');
 const prompt = process.argv.slice(2).find((a) => a.includes('that idle launched'));
 const id = /for task (T-\\w+)/.exec(prompt ?? '')?.[1];
 const idle = (...a) => spawnSync(process.execPath, [process.env.IDLE_BIN, ...a], { encoding: 'utf8' });
-require('node:fs').appendFileSync(process.env.FAKE_SEEN, JSON.stringify({ name: require('node:path').basename(process.argv[1]), cwd: process.cwd(), id, by: process.env.IDLE_BY, run: process.env.IDLE_RUN }) + '\\n');
+require('node:fs').appendFileSync(process.env.FAKE_SEEN, JSON.stringify({ name: require('node:path').basename(process.argv[1]), cwd: process.cwd(), id, by: process.env.IDLE_BY }) + '\\n');
 const mode = process.env.FAKE_MODE ?? 'work';
 if (process.env.FAKE_SLOW) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.FAKE_SLOW));
 if (!id || mode === 'silent') process.exit(0);
-if (mode === 'dirty') require('node:fs').writeFileSync('left-behind.txt', 'uncommitted');
-if (prompt.includes('a reviewer')) { idle('task', '--id', id, '--status', 'done', '--by', 'someone-else'); process.exit(0); }
-idle('task', '--id', id, '--status', 'submitted', '--by', 'not-me');
-if (mode === 'impostor') process.stdout.write(idle('task', '--id', id, '--status', 'done', '--by', 'a-reviewer').stderr);
+if (prompt.includes('a reviewer')) { idle('approve', id, prompt.includes('its plan') ? '--plan' : '--result'); process.exit(0); }
+idle('task', '--id', id, '--status', 'submitted');
 `;
 
 function sandbox(config = () => ({})) {
   const env = { ...process.env, IDLE_HOME: mkdtempSync(join(tmpdir(), 'idle-')), IDLE_PROJECT: `test-${Date.now()}` };
   homes.push(env.IDLE_HOME);
-  delete env.IDLE_DATABASE_URL; delete env.IDLE_RUN; delete env.IDLE_BY;
+  delete env.IDLE_DATABASE_URL; delete env.IDLE_BY;
   if (process.env.IDLE_TEST_DATABASE_URL) env.IDLE_DATABASE_URL = process.env.IDLE_TEST_DATABASE_URL;
   const linear = process.env.IDLE_TEST_BACKEND === 'linear' ? { backend: 'linear', linear: { team: 'ENG' } } : {};
   if (linear.backend) env.IDLE_LINEAR_FAKE = join(env.IDLE_HOME, 'linear.json');
@@ -54,14 +52,9 @@ function sandbox(config = () => ({})) {
   };
   const task = (...args) => run('task', ...args);
   const create = (title, ...args) => task('--title', title, '--confirm', ...args).json.id;
-  const as = (who, run_, ...args) => {
-    const r = spawnSync(process.execPath, [bin, 'task', ...args], { env: { ...env, IDLE_BY: who, IDLE_RUN: run_ }, encoding: 'utf8' });
-    let json; try { json = JSON.parse(r.stdout); } catch { /* text */ }
-    return { code: r.status, err: r.stderr, json };
-  };
   const seen = () => { try { return readFileSync(env.FAKE_SEEN, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
   const until = async (fn, ms = 20_000) => { const end = Date.now() + ms; while (Date.now() < end) { const v = fn(); if (v) return v; await wait(300); } return fn(); };
-  return { env, repo, git, run, task, create, as, seen, until };
+  return { env, repo, git, run, task, create, seen, until };
 }
 
 test('launch starts each of claude, codex and agy with the brief, in the worktree, as its own run', async () => {
@@ -77,8 +70,7 @@ test('launch starts each of claude, codex and agy with the brief, in the worktre
     const call = seen().find((s) => s.id === work);
     assert.equal(call.name, harness);
     assert.equal(realpathSync(call.cwd), realpathSync(repo), 'it runs in the task\'s worktree');
-    assert.equal(call.by, started.by);
-    assert.equal(call.run, run('show', work).json.task.metadata['idle:run'].id, 'with the run identity idle gave it');
+    assert.equal(call.by, started.by, 'with the identity idle gave it');
   }
   assert.match(run('launch', create('Nowhere', '--parent', root), '--harness', 'vim').err, /no harness "vim"/);
 });
@@ -93,13 +85,12 @@ test('tick frees a run that ended without handing back, retries it, and stops it
     await until(() => run('tick').json?.freed?.includes(work) || run('show', work).json.task.status !== 'claimed');
     const t = run('show', work).json.task;
     assert.notEqual(t.status, 'done', 'an exit code is not a hand-back');
-    assert.equal(t.metadata.strikes, i);
+    assert.equal(t.metadata['idle:failures'], i);
   }
-  run('tick');
   const stopped = run('show', work).json.task;
   assert.equal(stopped.status, 'blocked', 'what keeps failing waits for the maintainer');
-  assert.match(stopped.feedback, /stopped after 2 failed attempts/);
-  assert.match(run('show', root, '--state').out, /## Attempts[\s\S]*2 runs or checks that never finished/, 'and the state shows why');
+  assert.match(stopped.feedback, /stopped after 2 failures in a row/);
+  assert.match(run('show', root, '--state').out, /## Attempts[\s\S]*2 failures in a row/, 'and the state shows why');
 
   task('--id', work, '--status', 'open', '--by', 'maintainer');
   run('tick');
@@ -109,7 +100,7 @@ test('tick frees a run that ended without handing back, retries it, and stops it
 // ── Review depth by relevance and risk ────────────────────────────────────────────────────────
 
 test('the plan gate: medium needs another agent, high needs the maintainer, and an edit asks again', async () => {
-  const { repo, task, create, run, as } = sandbox();
+  const { repo, task, create, run } = sandbox();
   const root = create('Plan gate', '--meta', JSON.stringify({ worktree: repo }));
   task('--id', root, '--relevance', 'medium', '--plan', 'Do it the boring way', '--by', 'lead');
   const part = create('A part', '--parent', root, '--goal', 'x');
@@ -118,6 +109,9 @@ test('the plan gate: medium needs another agent, high needs the maintainer, and 
   assert.equal(run('approve', root, '--plan', '--by', 'critic').json.verdict, 'approve');
   assert.equal(task('--id', part, '--status', 'claimed', '--by', 'bob').json.status, 'claimed');
   task('--id', part, '--status', 'open', '--by', 'bob');
+  run('approve', root, '--plan', '--reject', '--note', 'too vague', '--by', 'critic');
+  assert.match(task('--id', part, '--status', 'claimed', '--by', 'bob').err, /approves its plan first/, 'a rejection replaces the approval');
+  run('approve', root, '--plan', '--by', 'critic');
 
   task('--id', root, '--plan', 'Do it another way', '--by', 'lead');
   assert.match(task('--id', part, '--status', 'claimed', '--by', 'bob').err, /approves its plan first/, 'a changed plan is approved again');
@@ -135,7 +129,7 @@ test('the plan gate: medium needs another agent, high needs the maintainer, and 
   assert.equal((await fetch(link, { method: 'POST', body: new URLSearchParams({ verdict: 'approve' }) }).catch(() => ({ status: 0 }))).status !== 200, true, 'the link works once');
 });
 
-test('the result gate: low and medium need another agent, high needs an agent and then the maintainer', async () => {
+test('the result gate: low and medium need another agent, high needs the maintainer', async () => {
   const { repo, task, create, run } = sandbox(); // review off: rated work still waits
   const root = create('Result gate', '--meta', JSON.stringify({ worktree: repo }));
   const leaf = (risk, name) => {
@@ -152,36 +146,39 @@ test('the result gate: low and medium need another agent, high needs an agent an
     assert.equal(run('approve', t, '--result', '--by', 'reviewer').json.status, 'done', `${risk}: closed by the approval that completes the gate`);
   }
   const high = leaf('high', 'high-work');
-  assert.equal(run('approve', high, '--result', '--by', 'reviewer').json.status, 'verified', 'an agent review alone is not enough');
+  assert.equal(run('approve', high, '--result', '--by', 'reviewer').json.status, 'verified', 'an agent review is not enough');
   assert.deepEqual(run('tick').json.needs.filter((n) => n.id === high).map((n) => n.needs), ['maintainer']);
   const { link } = run('approve', high, '--result', '--ask', '--note', 'Open the app and try the export').json;
   const page = await (await fetch(link)).text();
   assert.match(page, /Approve the result\?/);
   assert.match(page, /Open the app and try the export/, 'with the steps to try it');
-  assert.match(page, /reviewer/, 'and the agent review');
   await fetch(link, { method: 'POST', body: new URLSearchParams({ verdict: 'reject', note: 'the export is empty' }) });
   const back = run('show', high).json.task;
   assert.equal(back.status, 'open');
-  assert.match(back.verdict, /the maintainer sent it back: the export is empty/);
+  assert.match(back.verdict, /the maintainer sent the result back: the export is empty/);
 
-  // Resubmitted at the same commit: the earlier agent review no longer counts.
+  // Resubmitted: no earlier verdict counts for the new result.
   task('--id', high, '--status', 'claimed', '--by', 'builder');
   task('--id', high, '--status', 'submitted', '--by', 'builder');
-  assert.deepEqual(run('tick').json.needs.filter((n) => n.id === high).map((n) => n.needs), ['review']);
+  assert.equal(run('show', high).json.task.metadata['idle:verdicts'], undefined);
 });
 
-test('tick --launch runs rated work by its gates: low relevance without asking, high relevance only once approved', async () => {
-  const { env, repo, run, task, create, until } = sandbox(); // review off, no meta.approved
-  env.FAKE_MODE = 'silent'; env.FAKE_SLOW = '2000';
-  const low = create('Routine', '--goal', 'x', '--meta', JSON.stringify({ worktree: repo }));
-  task('--id', low, '--relevance', 'low', '--risk', 'low');
-  const routine = create('Routine part', '--parent', low, '--goal', 'x');
-  const high = create('Consequential', '--goal', 'x', '--meta', JSON.stringify({ worktree: join(env.IDLE_HOME, 'other') }));
+test('tick --launch runs rated work by its gates, one run at a time: plan review, build, result review', async () => {
+  const { repo, run, task, create, until } = sandbox(); // review off, nothing approved by hand
+  const planned = create('Planned', '--goal', 'x', '--meta', JSON.stringify({ worktree: repo }));
+  task('--id', planned, '--relevance', 'medium', '--plan', 'The boring way', '--by', 'lead');
+  const part = create('Planned part', '--parent', planned, '--goal', 'x');
+  const high = create('Consequential', '--goal', 'x');
   task('--id', high, '--relevance', 'high');
   create('Consequential part', '--parent', high, '--goal', 'x');
+  const launched = () => run('tick', '--launch').json.launched.map((l) => [l.launched, l.role]);
 
-  const ticked = run('tick', '--launch').json;
-  assert.deepEqual(ticked.launched.map((l) => l.launched), [routine], 'only the routine work starts');
-  assert.ok(ticked.needs.some((n) => n.id === high && n.needs === 'maintainer'), 'the consequential plan waits for the maintainer');
-  await until(() => run('tick').json.freed.includes(routine));
+  const first = run('tick', '--launch').json;
+  assert.deepEqual(first.launched.map((l) => [l.launched, l.role]), [[planned, 'review-plan']], 'a medium plan gets an agent review first');
+  assert.ok(first.needs.some((n) => n.id === high && n.needs === 'maintainer'), 'a high plan waits for the maintainer');
+  assert.ok(await until(() => run('show', planned).json.task.metadata['idle:verdicts']?.plan));
+  assert.deepEqual(launched(), [[part, 'build']]);
+  assert.ok(await until(() => run('show', part).json.task.status === 'verified'));
+  assert.deepEqual(launched(), [[part, 'review-result']], 'rated work is reviewed by another agent');
+  assert.ok(await until(() => run('show', part).json.task.status === 'done'), 'whose approval closes it');
 });

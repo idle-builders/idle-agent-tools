@@ -49,7 +49,7 @@ export async function brief(s, task) {
   const projectMemory = (await s.projectMemories(task.project)).filter((m) => m.status === 'active' && m.kind !== 'retro').reverse();
   const needs = await s.tasks(task.needs);
   const where = Object.fromEntries(Object.entries(Object.assign({}, ...line.map((t) => t.metadata))) // root first, so a task's own entries win
-    .filter(([k]) => !k.startsWith('idle:') && !['check_failures', 'review_bounces', 'reopens', 'strikes'].includes(k)));
+    .filter(([k]) => !k.startsWith('idle:') && !['check_failures', 'review_bounces', 'reopens'].includes(k)));
   return [
     // Stable project and root context first (maximises prompt-cache prefix hits across spawns and retries).
     section('What this is for', bullets(ancestors, (t) => `**${t.title}** — ${firstLine(t.goal)}`)),
@@ -96,8 +96,8 @@ export async function state(s, root) {
         : `${t.id} submitted, but its checks never finished — submit it again to re-run them: **${t.title}**`;
     }),
     ...rows.filter((t) => t.status === 'verified').map((t) => {
-      const r = t.metadata?.['idle:review'];
-      return r && Date.parse(r.expires) > Date.now() ? `${t.id} verified, being reviewed by ${r.by}${whereRuns(r)}: **${t.title}**`
+      const r = t.metadata?.['idle:run'];
+      return r?.role === 'review-result' && Date.parse(r.expires) > Date.now() ? `${t.id} verified, being reviewed by ${r.by}${whereRuns(r)}: **${t.title}**`
         : `${t.id} verified, waiting for review: **${t.title}**${checkedTag(t)}`;
     }),
     ...rows.filter((t) => t.status === 'open' && kids(t).length && kids(t).every((c) => !open(c)))
@@ -106,7 +106,7 @@ export async function state(s, root) {
       .map((t) => `${t.id} is bound by a superseded memory — re-plan: **${t.title}**`),
   ];
   const feedback = rows.filter((t) => open(t) && t.feedback);
-  const COUNTERS = { check_failures: 'failed checks', review_bounces: 'came back from review', reopens: 'reopened', strikes: 'runs or checks that never finished' };
+  const COUNTERS = { check_failures: 'failed checks', review_bounces: 'came back from review', reopens: 'reopened', 'idle:failures': 'failures in a row' };
   const tries = rows.map((t) => [t, Object.entries(COUNTERS).filter(([k]) => Number(t.metadata?.[k]) > 0).map(([k, label]) => `${t.metadata[k]} ${label}`)])
     .filter(([, counts]) => counts.length);
   const done = rows.filter((t) => t.status === 'done').sort((a, b) => b.updated_at - a.updated_at).slice(0, 10);

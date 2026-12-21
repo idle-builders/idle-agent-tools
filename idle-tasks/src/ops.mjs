@@ -3,7 +3,7 @@
 // are all generated from this list. run(s, input, ctx) → a plain object or a string.
 // ctx: { by, project }. A Refused error is an expected "no", not a crash.
 
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, writeFileSync } from 'node:fs';
@@ -58,49 +58,29 @@ export function overlaps(a, b) {
 }
 
 // Nothing left to wait for → move on. No checks configured: straight to verified.
-// Verified with review off: done.
+// Verified with review off: done — unless the work is rated, then its result gate decides.
 // What the system ran before it called the work verified; an empty `ran` says nothing did.
-const attempt = (task) => ({ ...task.metadata, [ATTEMPT]: id('A'), [SINCE]: new Date().toISOString() });
-
-// Launched work closes only where its checks passed: one commit, nothing uncommitted, and the
-// worktree still there. With nothing checked, there is nothing to hold it to.
-async function sameCommit(s, task) {
-  const checked = task.metadata?.[STAMP];
-  if (!checked?.commit && !checked?.commits) return;
-  if (checked.commits || checked.commit.endsWith('+dirty')) {
-    refuse(`${task.id} was checked on ${checked.commits ? 'a moving commit' : 'uncommitted work'} — commit, then submit it again`);
-  }
-  const now = commitAt(checked.in ?? (await worktreeOf(s, task)) ?? workdir());
-  if (now !== checked.commit) refuse(`${task.id} was checked at ${checked.commit.slice(0, 7)} but the work is now at ${now ? now.slice(0, 7) + (now.endsWith('+dirty') ? '+dirty' : '') : 'no commit'} — submit it again`);
-}
-
-// Launched work is verified only as committed work: the commit its checks ran on is the one it closes at.
-async function verified(s, task, checked) {
-  const after = task.metadata?.[RUN]?.id && checked.in ? commitAt(checked.in) : checked.commit;
-  if (task.metadata?.[RUN]?.id && (checked.commits || checked.commit?.endsWith('+dirty') || after !== checked.commit)) {
-    const why = checked.commits || after !== checked.commit ? 'a checkout that changed under them' : 'uncommitted work';
-    await note(s, task.id, 'verdict', `the checks ran on ${why} — commit it, then submit again`);
-    await s.bump(task.id, 'check_failures');
-    return s.update(task.id, { status: 'open', claimed_by: null, claim_expires: null, metadata: unstamped(await load(s, task.id)) });
-  }
-  return s.update(task.id, { status: 'verified', metadata: { ...task.metadata, [STAMP]: { ...checked, at: new Date().toISOString() } } });
-}
+const verified = (s, task, checked) => s.update(task.id, { status: 'verified', metadata: { ...task.metadata, [STAMP]: { ...checked, at: new Date().toISOString() } } });
 
 // Written by the system alone: what the checks ran, which submission is being checked, and the counters.
 const STAMP = 'idle:checked';
 const ATTEMPT = 'idle:attempt';
 const SINCE = 'idle:attempt_at'; // when the current check attempt started: tick retries it once it is overdue
-const RUN = 'idle:run'; // the launched builder holding the claim: { id, by, harness, host, pid, log }
-const REVIEW = 'idle:review'; // the launched reviewer holding a verified task: the same, plus expires
-const STRUCK = 'idle:struck'; // the attempt already counted as a strike, so it is counted once
+const RUN = 'idle:run'; // the run idle launched on this task: { role, by, harness, host, pid, log, expires }
+const FAILURES = 'idle:failures'; // failures in a row; at max_attempts the task waits for the maintainer
 const RELEVANCE = 'idle:relevance'; // low | medium | high: who reviews the plan
 const RISK = 'idle:risk'; // low | medium | high: who reviews the result
 const PLAN_BY = 'idle:plan_by'; // who last wrote the goal or plan
-const APPROVALS = 'idle:approvals'; // verdicts on the plan or the result, each bound to what it saw
-const ASKING = 'idle:asking'; // the maintainer's pending link
-const SYSTEM = [STAMP, ATTEMPT, SINCE, RUN, REVIEW, STRUCK, RELEVANCE, RISK, PLAN_BY, APPROVALS, ASKING, 'check_failures', 'review_bounces', 'reopens', 'strikes', 'idle:spent'];
-// Back to open: the stamp and whoever was running it no longer hold.
-const unstamped = (task) => Object.fromEntries(Object.entries(task.metadata ?? {}).filter(([k]) => ![STAMP, RUN, REVIEW].includes(k)));
+const VERDICTS = 'idle:verdicts'; // the current verdict on the plan and on the result
+const ASKING = 'idle:asking'; // the maintainer's open link: { token, stage, by, note }
+const SYSTEM = [STAMP, ATTEMPT, SINCE, RUN, FAILURES, RELEVANCE, RISK, PLAN_BY, VERDICTS, ASKING, 'check_failures', 'review_bounces', 'reopens'];
+// A verdict, and an open link, hold only for what was judged: a new plan or a new result drops them.
+function unjudged(meta, stage) {
+  const { [VERDICTS]: { [stage]: _, ...kept } = {}, [ASKING]: asking, ...rest } = meta ?? {};
+  return { ...rest, ...(Object.keys(kept).length ? { [VERDICTS]: kept } : {}), ...(asking && asking.stage !== stage ? { [ASKING]: asking } : {}) };
+}
+const unstamped = (task) => unjudged(Object.fromEntries(Object.entries(task.metadata ?? {}).filter(([k]) => k !== STAMP)), 'result');
+const attempt = (task) => ({ ...unjudged(task.metadata, 'result'), [ATTEMPT]: id('A'), [SINCE]: new Date().toISOString() });
 const keepSystem = (was, meta) => ({
   ...Object.fromEntries(Object.entries(meta ?? {}).filter(([k]) => !SYSTEM.includes(k))),
   ...Object.fromEntries(Object.entries(was ?? {}).filter(([k]) => SYSTEM.includes(k))),
@@ -109,13 +89,9 @@ const keepSystem = (was, meta) => ({
 async function settle(s, taskId) {
   let task = await load(s, taskId);
   if (task.status === 'submitted' && checksFor(task.project).length === 0) {
-    // Nothing to run, but the commit is still what the work is held to.
-    const where = (await worktreeOf(s, task)) ?? workdir();
-    const commit = commitAt(where);
-    await verified(s, task, { ran: [], ...(commit ? { commit, in: where } : {}) });
+    await verified(s, task, { ran: [] });
     task = await load(s, taskId);
   }
-  // Rated work waits for its result gate, review on or off; unrated work closes itself with review off.
   if (task.status === 'verified' && !config().review && !(await riskOf(s, task))) await s.update(taskId, { status: 'done' });
   return load(s, taskId);
 }
@@ -158,22 +134,16 @@ async function claim(s, task, input, ctx) {
         : task.status === 'claimed' ? `it is claimed by ${task.claimed_by}` : `it is ${task.status}`;
     refuse(`${task.id} is not ready: ${why}`);
   }
-  const plan = await planMissing(s, task);
-  if (plan) refuse(plan);
+  const plan = await planNeeds(s, task);
+  if (plan) refuse(plan.why);
   await clash(s, task, task.scope);
   await s.lease(task.id, ctx.by, lease(input));
-  const { [RUN]: was, ...meta } = task.metadata ?? {};
-  // The same run claiming again after its lease ran out keeps what was recorded about it.
-  const run = ctx.run && (was?.id === ctx.run ? was : { id: ctx.run, by: ctx.by });
-  await s.update(task.id, { metadata: run ? { ...meta, [RUN]: run } : meta });
 }
 
 // The lifecycle. Every status change goes through here; anything not listed is refused.
 async function move(s, task, to, input, ctx) {
   const from = task.status;
-  // A claim made by a launched run belongs to that run alone, whatever name another caller gives.
-  const run = task.metadata?.[RUN];
-  const mine = from === 'claimed' && task.claimed_by === ctx.by && (!run?.id || run.id === ctx.run);
+  const mine = from === 'claimed' && task.claimed_by === ctx.by;
   const live = (await s.liveClaims({ root: task.root })).some((c) => c.id === task.id);
   const why = (field, what) => input[field] || refuse(`${from} → ${to} needs --${field}: ${what}`);
   const FREE = { claimed_by: null, claim_expires: null };
@@ -195,8 +165,9 @@ async function move(s, task, to, input, ctx) {
   }
   switch (`${from} → ${to}`) {
     case 'proposed → open':
-    case 'blocked → open':
       return s.update(task.id, { status: 'open' });
+    case 'blocked → open': // the maintainer looked: failures start counting again
+      return s.update(task.id, { status: 'open', metadata: { ...task.metadata, [FAILURES]: 0 } });
     case 'claimed → open':
       // A stray holder never comes back to release: anyone may take a live claim back, saying why.
       if (live && !mine) why('verdict', `say why you are taking it from ${task.claimed_by}`);
@@ -205,7 +176,7 @@ async function move(s, task, to, input, ctx) {
     case 'claimed → blocked':
       if (live && !mine) refuse(`${task.id} is claimed by ${task.claimed_by}`);
       why('feedback', 'say why you are stopping');
-      return s.update(task.id, { status: 'blocked', ...FREE, metadata: unstamped(task) });
+      return s.update(task.id, { status: 'blocked', ...FREE });
     case 'claimed → submitted':
       if (!mine) refuse(`${task.id} is not claimed by ${ctx.by}`);
       // A lease that ran out is anyone's: whoever held it claims again before handing it in.
@@ -213,31 +184,21 @@ async function move(s, task, to, input, ctx) {
       return s.update(task.id, { status: 'submitted', claim_expires: null, metadata: attempt(task) });
     case 'submitted → submitted': // checks never finished; run them again
       return s.update(task.id, { metadata: attempt(task) });
-    case 'verified → done': {
-      // The review is judged by someone who did not do the work; once its verdict is done, anyone closes.
-      // Work a launched run built is held to more, because its identity is the system's, not a name:
-      // that run cannot close it, and it closes only at the clean commit the checks passed.
-      if (run?.id) {
-        if (ctx.run === run.id) refuse(`${run.by ?? task.claimed_by} built ${task.id}; a reviewer who did not closes it`);
-        await sameCommit(s, task);
-      }
-      const gate = await resultMissing(s, task);
-      if (gate) refuse(gate.why);
-      const { [REVIEW]: _, ...meta } = task.metadata ?? {};
-      return s.update(task.id, { status: 'done', metadata: meta });
-    }
+    case 'verified → done':
     case 'open → done': {
+      // The review is judged by someone who did not do the work; once its verdict is done, anyone closes.
       const children = await s.children(task.id);
-      if (!children.length) refuse(`${task.id} has no children — it is finished by submitting it`);
+      if (from === 'open' && !children.length) refuse(`${task.id} has no children — it is finished by submitting it`);
       if (children.some((c) => !['done', 'archived'].includes(c.status))) refuse(`${task.id} still has unfinished children`);
-      const gate = await resultMissing(s, task);
+      const gate = await resultNeeds(s, task);
       if (gate) refuse(gate.why);
       return s.update(task.id, { status: 'done' });
     }
     case 'verified → open':
       why('verdict', 'say why it is not done');
       await s.bump(task.id, 'review_bounces');
-      return s.update(task.id, { status: 'open', ...FREE, metadata: unstamped(await load(s, task.id)) });
+      await s.update(task.id, { status: 'open', ...FREE, metadata: unstamped(await load(s, task.id)) });
+      return failed(s, task.id);
     case 'done → open':
       why('verdict', 'say why it is not done');
       await s.bump(task.id, 'reopens');
@@ -290,7 +251,7 @@ export const OPS = [
       meta: { type: 'json', desc: 'free-form JSON: branch, worktree, URLs — stored, never interpreted' },
       confirm: { type: 'bool', desc: 'create even when similar live tasks exist' },
       relevance: { type: 'string', desc: 'low | medium | high — who reviews the plan before work under it starts: nobody, another agent, the maintainer' },
-      risk: { type: 'string', desc: 'low | medium | high — who reviews the result: an agent other than the builder; the same; that agent and then the maintainer, having tried it' },
+      risk: { type: 'string', desc: 'low | medium | high — who reviews the result: an agent other than the builder; the same; the maintainer, having tried it' },
     },
     run: async (s, input, ctx) => {
       let taskId = input.id;
@@ -303,13 +264,7 @@ export const OPS = [
       for (const [flag, column] of Object.entries(FIELDS)) if (input[flag] !== undefined) fields[column] = input[flag];
       capped(fields);
       if ('metadata' in fields) {
-        const was = await load(s, taskId);
-        // A worktree does not move under a run working in it.
-        if (input.id && fields.metadata?.worktree !== was.metadata?.worktree) {
-          const busy = (await s.treeRows(was.root)).find(working);
-          if (busy) refuse(`${busy.id} has a run working in the current worktree — change it when the run is done`);
-        }
-        fields.metadata = keepSystem(was.metadata, fields.metadata);
+        fields.metadata = keepSystem((await load(s, taskId)).metadata, fields.metadata);
       }
       if (input.id) for (const needed of input.needs ?? []) await load(s, needed);
       if (input.id && fields.scope) {
@@ -318,14 +273,16 @@ export const OPS = [
         if ((await s.liveClaims({ root: held.root })).some((c) => c.id === taskId)) await clash(s, held, fields.scope);
       }
       await s.update(taskId, fields);
-      const rated = {};
+      const was = (await load(s, taskId)).metadata;
+      let meta = was;
       for (const key of ['relevance', 'risk']) {
         if (input[key] === undefined) continue;
         if (!LEVELS.includes(input[key])) refuse(`--${key} must be ${LEVELS.join(', ')}, not "${input[key]}"`);
-        rated[key === 'risk' ? RISK : RELEVANCE] = input[key];
+        meta = { ...meta, [key === 'risk' ? RISK : RELEVANCE]: input[key] };
       }
-      if (input.goal !== undefined || input.plan !== undefined) rated[PLAN_BY] = ctx.by;
-      if (Object.keys(rated).length) await s.update(taskId, { metadata: { ...(await load(s, taskId)).metadata, ...rated } });
+      // A new goal or plan is a new plan: what was said about the old one no longer holds.
+      if (input.goal !== undefined || input.plan !== undefined) meta = { ...unjudged(meta, 'plan'), [PLAN_BY]: ctx.by };
+      if (meta !== was) await s.update(taskId, { metadata: meta });
       for (const field of ['feedback', 'verdict', 'outcome']) if (input[field]) await append(s, taskId, field, input[field], ctx.by);
       if (input.id && input.status) {
         const task = await load(s, taskId);
@@ -450,7 +407,7 @@ export const OPS = [
     name: 'doctor', cliOnly: true, summary: 'Which mode this machine is on, where the data lives, and whether it is reachable.',
     run: async (s, input, ctx) => ({
       mode: mode(), home: home(), project: ctx.project, checks: checksFor(ctx.project), review: !!config().review,
-      harnesses: Object.keys(harnesses()), max_attempts: limits().attempts, max_concurrency: limits().concurrency,
+      harnesses: Object.keys(harnesses()), max_attempts: maxAttempts(),
       tasks: s.count(),
     }),
   },
@@ -468,13 +425,13 @@ export const OPS = [
   },
   {
     name: 'tick', cliOnly: true, standalone: true,
-    summary: 'Keep the work moving: renew the claims of launched runs still alive, free those whose run ended without handing back, re-run checks that never finished, stop a task that keeps failing, and say what needs whom. --launch also starts workers and reviewers for approved roots. Safe to run on a schedule, and twice at once.',
-    flags: { launch: { type: 'bool', desc: 'start runs for ready and verified work on roots the maintainer approved, up to max_concurrency' } },
+    summary: 'Keep the work moving: renew launched runs still alive, free those that ended without handing back, re-run checks that never finished, stop a task that keeps failing, and say what needs whom. --launch also starts the next run for rated work. Safe to run on a schedule, and twice at once.',
+    flags: { launch: { type: 'bool', desc: 'start one run for the next rated task, if none is going in this project: a reviewer for a plan or result, else a builder' } },
     run: (input, ctx) => tick(input, ctx),
   },
   {
     name: 'launch', cliOnly: true, standalone: true, args: ['id'],
-    summary: 'Start a session for one task in a harness, in the background: a builder for a ready task, a reviewer for a verified one. Claims (or reserves the review) first, then starts the harness with the brief; its identity is the run, set in IDLE_BY and IDLE_RUN.',
+    summary: 'Start a session for one task in a harness, in the background: a builder for a ready task, a reviewer for a plan or a result waiting for one. Claims (or reserves the review) first, then starts the harness with the brief; its identity is set in IDLE_BY.',
     flags: { harness: { type: 'string', desc: 'claude, codex, agy, or one configured in ~/.idle/config.json "harnesses"; default: the first, and for a review one other than the builder\'s' } },
     run: (input, ctx) => launch(input, ctx),
   },
@@ -482,107 +439,71 @@ export const OPS = [
 
 // ── How deep the review goes: relevance gates the plan, risk gates the result ──────────────────
 //
-// | level  | plan, before work under it starts      | result, before it is done                          |
-// | low    | nothing                                 | an agent other than the builder                     |
-// | medium | an agent other than the plan's author   | an agent other than the builder                     |
-// | high   | the maintainer                          | an agent other than the builder, then the maintainer |
+// | level  | plan, before work under it starts     | result, before it is done              |
+// | low    | nothing                                | an agent other than the builder         |
+// | medium | an agent other than the plan's author  | an agent other than the builder         |
+// | high   | the maintainer                         | the maintainer, having tried it         |
 //
-// Unrated work is not gated here. Approvals count only for what they saw: the goal and plan, or the
-// submission and its checked commit (a parent: its worktree's HEAD).
+// A rating holds for everything under it; rated work with no risk is low risk. Under a high-risk
+// task, its parts are medium: the maintainer decides once, on the deliverable. The maintainer's
+// approval counts at every level. Unrated work is not gated.
 
 const LEVELS = ['low', 'medium', 'high'];
-const digest = (text) => createHash('sha256').update(text).digest('hex').slice(0, 12);
-const planPrint = (t) => digest(`${t.goal}\n${t.plan ?? ''}`);
-const isParent = async (s, t) => (await s.children(t.id)).length > 0;
-async function resultPrint(s, t) {
-  if (await isParent(s, t)) return `head ${commitAt((await worktreeOf(s, t)) ?? workdir()) ?? ''}`;
-  return `${t.metadata?.[ATTEMPT] ?? ''} ${t.metadata?.[STAMP]?.commit ?? ''}`;
-}
-const approvals = (t, stage, print) => (t.metadata?.[APPROVALS] ?? []).filter((a) => a.stage === stage && a.print === print && a.verdict === 'approve');
+const nearest = async (s, task, key) => [...await s.lineage(task.id)].reverse().find((t) => t.metadata?.[key]) ?? null;
+const approved = (t, stage) => (t.metadata?.[VERDICTS]?.[stage]?.verdict === 'approve' ? t.metadata[VERDICTS][stage] : null);
 
-// The task whose relevance and plan govern a task: the nearest rated one on its lineage.
-async function planOwner(s, task) {
-  return [...await s.lineage(task.id)].reverse().find((t) => t.metadata?.[RELEVANCE]) ?? null;
-}
-
-// A task's own risk; an inherited high counts as medium — the maintainer decides on the rated deliverable.
-async function riskOf(s, task) {
-  if (task.metadata?.[RISK]) return task.metadata[RISK];
-  const above = [...await s.lineage(task.id)].reverse().slice(1).find((t) => t.metadata?.[RISK]);
-  return above ? (above.metadata[RISK] === 'high' ? 'medium' : above.metadata[RISK]) : null;
-}
-
-// What the plan still needs before work under it starts, or null.
-async function planMissing(s, task) {
-  const owner = await planOwner(s, task);
+async function planNeeds(s, task) {
+  const owner = await nearest(s, task, RELEVANCE);
   const level = owner?.metadata[RELEVANCE];
-  if (!owner || level === 'low') return null;
-  const ok = approvals(owner, 'plan', planPrint(owner));
-  if (ok.some((a) => a.human) || (level === 'medium' && ok.some((a) => a.by !== owner.metadata?.[PLAN_BY]))) return null;
-  const who = level === 'high' ? 'the maintainer' : 'an agent other than its author';
-  return `${owner.id} is ${level} relevance: ${who} approves its plan first — idle approve ${owner.id} --plan${level === 'high' ? ' --ask' : ''}`;
+  if (!level || level === 'low') return null;
+  const ok = approved(owner, 'plan');
+  if (ok && (ok.human || level === 'medium')) return null;
+  const who = level === 'high' ? 'maintainer' : 'agent';
+  return { owner, who, why: `${owner.id} is ${level} relevance: ${who === 'agent' ? 'an agent other than its author' : 'the maintainer'} approves its plan first — idle approve ${owner.id} --plan${who === 'agent' ? '' : ' --ask'}` };
 }
 
-// What the result still needs before it is done, or null. `agent` and `maintainer` say which is missing.
-async function resultMissing(s, task) {
+async function riskOf(s, task) {
+  const above = await nearest(s, task, RISK);
+  if (above) return above.id !== task.id && above.metadata[RISK] === 'high' ? 'medium' : above.metadata[RISK];
+  return (await nearest(s, task, RELEVANCE)) ? 'low' : null;
+}
+
+async function resultNeeds(s, task) {
   const risk = await riskOf(s, task);
-  if (!risk) return null;
-  const run = task.metadata?.[RUN]?.id;
-  const ok = approvals(task, 'result', await resultPrint(s, task));
-  const agent = ok.some((a) => !a.human && a.by !== task.claimed_by && !(run && a.run === run));
-  const maintainer = ok.some((a) => a.human);
-  if (risk === 'high' ? agent && maintainer : agent || maintainer) return null;
-  const missing = risk === 'high' && agent ? 'maintainer' : 'agent';
-  const who = missing === 'maintainer' ? 'the maintainer approves it, having tried it' : 'an agent other than the builder approves it';
-  return { risk, missing, why: `${task.id} is ${risk} risk: ${who} — idle approve ${task.id} --result${missing === 'maintainer' ? ' --ask' : ''}` };
+  const ok = approved(task, 'result');
+  if (!risk || (ok && (ok.human || risk !== 'high'))) return null;
+  const who = risk === 'high' ? 'maintainer' : 'agent';
+  return { who, why: `${task.id} is ${risk} risk: ${who === 'agent' ? 'an agent other than the builder approves it' : 'the maintainer approves it, having tried it'} — idle approve ${task.id} --result${who === 'agent' ? '' : ' --ask'}` };
 }
 
-// Record a verdict on a plan or a result; a result approval that completes the gate closes the work.
+// A result is judged once there is one: a verified task, or an open parent with every child done.
+async function judgeable(s, t) {
+  const kids = await s.children(t.id);
+  const ok = kids.length ? t.status === 'open' && kids.every((c) => ['done', 'archived'].includes(c.status)) : t.status === 'verified';
+  if (!ok) refuse(`${t.id} is ${t.status}: its result is judged once it is ${kids.length ? 'open with every child done' : 'verified'}`);
+}
+
+// Record a verdict. A rejection sends the work back; a result approval that meets the gate closes it.
 async function decide(s, id, stage, d) {
   const task = await load(s, id);
-  if (stage === 'plan') {
-    const owner = (await planOwner(s, task)) ?? task;
-    if (!d.human && d.by === owner.metadata?.[PLAN_BY]) refuse(`${d.by} wrote the plan of ${owner.id}; another agent approves it`);
-    const print = planPrint(owner);
-    if (d.expect && d.expect !== print) refuse(`the plan of ${owner.id} changed since it was shown — ask again`);
-    await record(s, owner, { stage, print, ...d });
-    if (d.verdict === 'reject') await note(s, owner.id, 'feedback', `plan rejected by ${d.by}${d.note ? `: ${d.note}` : ''}`);
-    return { id: owner.id, stage, verdict: d.verdict, status: (await load(s, owner.id)).status };
-  }
-  const parent = await isParent(s, task);
-  const ready = parent ? task.status === 'open' && (await s.children(task.id)).every((c) => ['done', 'archived'].includes(c.status)) : task.status === 'verified';
-  if (!ready) refuse(`${task.id} is ${task.status}: a result is judged once it is ${parent ? 'open with every child done' : 'verified'}`);
-  const run = task.metadata?.[RUN]?.id;
-  if (!d.human && (d.by === task.claimed_by || (run && d.run === run))) refuse(`${d.by} built ${task.id}; an agent that did not approves it`);
-  const print = await resultPrint(s, task);
-  if (d.expect && d.expect !== print) refuse(`${task.id} changed since it was shown — ask again`);
-  if (d.verdict === 'reject') {
-    const why = `${d.human ? 'the maintainer' : d.by} sent it back${d.note ? `: ${d.note}` : ''}`;
-    if (parent) { await note(s, task.id, 'feedback', why); return { id: task.id, stage, verdict: 'reject', status: 'open' }; }
-    await note(s, task.id, 'verdict', why);
-    await move(s, task, 'open', { verdict: why }, { by: d.by, run: d.run });
-    return { id: task.id, stage, verdict: 'reject', status: 'open' };
-  }
-  await record(s, task, { stage, print, ...d });
-  const { [REVIEW]: _, ...meta } = (await load(s, task.id)).metadata;
-  await s.update(task.id, { metadata: meta });
-  if (!(await resultMissing(s, await load(s, task.id)))) {
-    if (run && !parent) await sameCommit(s, await load(s, task.id));
-    await s.update(task.id, { status: 'done' });
-  }
-  return { id: task.id, stage, verdict: 'approve', status: (await load(s, task.id)).status };
-}
-
-async function record(s, task, { stage, print, verdict, by, run, human, via, note: said }) {
-  const was = (await load(s, task.id)).metadata ?? {};
-  const entry = { stage, verdict, by, ...(run ? { run } : {}), human: !!human, via, print, ...(said ? { note: said.slice(0, CAPS.entry) } : {}), at: new Date().toISOString() };
-  await s.update(task.id, { metadata: { ...was, [APPROVALS]: [...(was[APPROVALS] ?? []), entry].slice(-20) } });
+  const t = stage === 'plan' ? (await nearest(s, task, RELEVANCE)) ?? task : task;
+  if (stage === 'result') await judgeable(s, t);
+  if (!d.human && d.by === (stage === 'plan' ? t.metadata?.[PLAN_BY] : t.claimed_by)) refuse(`${d.by} ${stage === 'plan' ? 'wrote the plan of' : 'built'} ${t.id}; another agent judges it`);
+  const meta = unjudged(t.metadata, stage);
+  if (meta[RUN]?.role !== 'build') delete meta[RUN]; // a reviewer's run ends with its verdict
+  meta[VERDICTS] = { ...meta[VERDICTS], [stage]: { verdict: d.verdict, by: d.by, human: !!d.human, ...(d.note ? { note: d.note.slice(0, CAPS.entry) } : {}), at: new Date().toISOString() } };
+  await s.update(t.id, { metadata: meta });
+  const why = `${d.human ? 'the maintainer' : d.by} sent the ${stage} back${d.note ? `: ${d.note}` : ''}`;
+  if (d.verdict === 'reject' && (stage === 'plan' || t.status !== 'verified')) await note(s, t.id, 'feedback', why);
+  else if (d.verdict === 'reject') { await note(s, t.id, 'verdict', why); await move(s, await load(s, t.id), 'open', { verdict: why }, d); }
+  else if (stage === 'result' && !(await resultNeeds(s, await load(s, t.id)))) await s.update(t.id, { status: 'done' });
+  return { id: t.id, stage, verdict: d.verdict, status: (await load(s, t.id)).status };
 }
 
 async function approve(input, ctx) {
   const stage = input.plan ? 'plan' : input.result ? 'result' : refuse('say --plan or --result');
   if (input.ask) return ask(input.id, stage, input.note, ctx);
-  return withStore((s) => decide(s, input.id, stage, { verdict: input.reject ? 'reject' : 'approve', by: ctx.by, run: ctx.run, human: false, via: 'agent', note: input.note }));
+  return withStore((s) => decide(s, input.id, stage, { verdict: input.reject ? 'reject' : 'approve', by: ctx.by, note: input.note }));
 }
 
 // Ask the maintainer: a one-shot page on this machine, its link returned at once.
@@ -590,49 +511,34 @@ async function ask(id, stage, said, ctx) {
   const token = randomBytes(16).toString('hex');
   const target = await withStore(async (s) => {
     const task = await load(s, id);
-    const t = stage === 'plan' ? (await planOwner(s, task)) ?? task : task;
-    if (stage === 'result') {
-      const parent = await isParent(s, t);
-      if (parent ? t.status !== 'open' : t.status !== 'verified') refuse(`${t.id} is ${t.status}: ask for the result once it is ${parent ? 'open with every child done' : 'verified'}`);
-    }
-    const print = stage === 'plan' ? planPrint(t) : await resultPrint(s, t);
-    await s.update(t.id, { metadata: { ...t.metadata, [ASKING]: { token, stage, print, by: ctx.by, ...(said ? { note: said.slice(0, CAPS.plan) } : {}), expires: new Date(Date.now() + ASK_TTL_MS).toISOString() } } });
+    const t = stage === 'plan' ? (await nearest(s, task, RELEVANCE)) ?? task : task;
+    if (stage === 'result') await judgeable(s, t);
+    await s.update(t.id, { metadata: { ...t.metadata, [ASKING]: { token, stage, by: ctx.by, ...(said ? { note: said.slice(0, CAPS.plan) } : {}) } } });
     return t.id;
   });
   const page = spawn(process.execPath, [fileURLToPath(new URL('./page.mjs', import.meta.url)), target, token], { detached: true, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, IDLE_PROJECT: ctx.project } });
   const port = await new Promise((done) => {
-    let out = '';
-    page.stdout.on('data', (d) => { out += d; if (out.includes('\n')) done(Number(out.trim())); });
+    page.stdout.once('data', (d) => done(Number(String(d).trim())));
     page.once('exit', () => done(0));
-    setTimeout(() => done(0), 10_000).unref();
   });
   page.stdout.destroy();
   page.unref();
   if (!port) refuse('could not start the approval page');
   return { asked: target, stage, link: `http://127.0.0.1:${port}/${token}`, note: 'give the maintainer this link: they read and click Approve or Reject; it works once, for a day' };
 }
-const ASK_TTL_MS = 24 * 60 * 60_000;
 
-// The page's two moves: what is shown, and what the click records.
+// The page's two moves: what it shows, and what the click records. A link holds until it is used,
+// replaced, or what it asks about changes.
 export async function asked(s, id, token) {
   const task = await load(s, id);
   const a = task.metadata?.[ASKING];
-  if (!a || a.token !== token) refuse('this link was already used, or a newer one replaced it');
-  if (Date.parse(a.expires) < Date.now()) refuse('this link has expired — ask again');
-  const print = a.stage === 'plan' ? planPrint(task) : await resultPrint(s, task);
-  const checked = task.metadata?.[STAMP];
-  const reviews = (task.metadata?.[APPROVALS] ?? []).filter((r) => r.stage === a.stage && r.print === print && !r.human);
-  const interview = (await s.lineage(task.id)).reverse().find((t) => t.interview)?.interview;
-  const since = (await s.lineage(task.id)).reverse().find((t) => t.metadata?.since)?.metadata.since;
-  return { task, stage: a.stage, changed: print !== a.print, note: a.note, asker: a.by, checked, reviews, interview, since };
+  if (a?.token !== token) refuse('this link was used, replaced, or what it asked about changed — ask again');
+  return { task, ...a, interview: [...await s.lineage(id)].reverse().find((t) => t.interview)?.interview };
 }
 
 export async function clicked(s, id, token, verdict, said) {
-  const { task, stage } = await asked(s, id, token);
-  const a = task.metadata[ASKING];
-  const { [ASKING]: _, ...meta } = task.metadata;
-  await s.update(task.id, { metadata: meta });
-  return decide(s, task.id, stage, { verdict: verdict === 'approve' ? 'approve' : 'reject', by: 'maintainer', human: true, via: 'page', note: said, expect: a.print });
+  const { stage } = await asked(s, id, token);
+  return decide(s, id, stage, { verdict: verdict === 'approve' ? 'approve' : 'reject', by: 'maintainer', human: true, note: said });
 }
 
 // ── Running work without a human starting each session ─────────────────────────────────────────
@@ -650,20 +556,17 @@ const harnesses = () => Object.fromEntries(Object.entries({ ...HARNESSES, ...con
   .filter(([, argv]) => Array.isArray(argv) && argv.length));
 const installed = (cmd) => (cmd.includes('/') ? existsSync(cmd)
   : (process.env.PATH ?? '').split(':').some((dir) => dir && existsSync(join(dir, cmd))));
-const limits = () => ({ attempts: Number(config().max_attempts ?? 3), concurrency: Number(config().max_concurrency ?? 1) });
+const maxAttempts = () => Number(config().max_attempts ?? 3);
 const LAUNCH_TTL = 30; // minutes; tick renews it while the run is alive
-const tries = (t) => ['check_failures', 'review_bounces', 'strikes'].reduce((n, k) => n + Number(t.metadata?.[k] ?? 0), 0);
-// Unblocking gives a fresh allowance: what was spent before the maintainer looked stays spent.
-const allowance = (t) => limits().attempts - (tries(t) - Number(t.metadata?.['idle:spent'] ?? 0));
+const later = () => new Date(Date.now() + LAUNCH_TTL * 60_000).toISOString();
 const here = (r) => !!r?.pid && r.host === hostname(); // only this machine can see a pid
 const gone = (r) => here(r) && !alive(r.pid);
-// A run holds only the status it was started for: a builder a claimed task, a reviewer a verified one.
-const building = (t) => t.status === 'claimed' && !!t.metadata?.[RUN]?.id && t.claim_expires > new Date() && !gone(t.metadata[RUN]);
-const reviewing = (t) => { const r = t.metadata?.[REVIEW]; return t.status === 'verified' && !!r && !gone(r) && Date.parse(r.expires) > Date.now(); };
-// A run whose process is alive here is still working, even if its lease ran out before tick renewed it.
-const working = (t) => building(t) || reviewing(t)
-  || (t.status === 'claimed' && here(t.metadata?.[RUN]) && alive(t.metadata[RUN].pid))
-  || (t.status === 'verified' && here(t.metadata?.[REVIEW]) && alive(t.metadata[REVIEW].pid));
+// The run still holding a task: a builder its claim, a reviewer the plan or result it was started for.
+const current = (t) => {
+  const r = t.metadata?.[RUN];
+  if (!r || (r.role === 'build' ? t.status !== 'claimed' || t.claimed_by !== r.by : !['open', 'verified'].includes(t.status))) return null;
+  return r;
+};
 
 // What the system writes never fails a pass: a full log loses its oldest lines instead.
 async function note(s, taskId, field, text) {
@@ -672,151 +575,91 @@ async function note(s, taskId, field, text) {
   await s.update(taskId, { [field]: log });
 }
 
-async function strike(s, task, why) {
-  await s.bump(task.id, 'strikes');
-  await note(s, task.id, 'verdict', why);
+// One more failure in a row. At max_attempts the task stops and waits for the maintainer → true.
+async function failed(s, taskId, why) {
+  if (why) await note(s, taskId, 'verdict', why);
+  const t = await load(s, taskId);
+  const n = Number(t.metadata?.[FAILURES] ?? 0) + 1;
+  const stop = n >= maxAttempts();
+  if (stop) await note(s, taskId, 'feedback', `stopped after ${n} failures in a row (max_attempts ${maxAttempts()}) — needs the maintainer`);
+  await s.update(taskId, { ...(stop ? { status: 'blocked', claimed_by: null, claim_expires: null } : {}), metadata: { ...(await load(s, taskId)).metadata, [FAILURES]: n } });
+  return stop;
 }
 
-async function free(s, task, why) {
-  await strike(s, task, why);
-  await s.update(task.id, { status: 'open', claimed_by: null, claim_expires: null, metadata: unstamped(await load(s, task.id)) });
-}
-
-// The circuit breaker: what keeps failing waits for the maintainer instead of burning more runs.
-async function breaker(s, ctx, report) {
-  for (const t of await s.projectTasks(ctx.project)) {
-    const waiting = ['open', 'submitted'].includes(t.status) || (t.status === 'verified' && !reviewing(t))
-      || (t.status === 'claimed' && !building(t) && t.claim_expires <= new Date());
-    if (!waiting || allowance(t) > 0) continue;
-    const spent = tries(t) - Number(t.metadata?.['idle:spent'] ?? 0);
-    await note(s, t.id, 'feedback', `stopped after ${spent} failed attempts (max_attempts ${limits().attempts}) — needs the maintainer`);
-    await s.update(t.id, { status: 'blocked', claimed_by: null, claim_expires: null, metadata: { ...unstamped(t), 'idle:spent': tries(t) } });
-    report.stopped.push(t.id);
+// The next step for a task, or null. tick reports who it waits for, and launches by it.
+async function next(s, t, ready) {
+  if (t.status === 'blocked') return 'unblock';
+  if (t.status === 'proposed') return 'planner';
+  if (!['open', 'verified'].includes(t.status) || current(t)) return null;
+  const plan = t.metadata?.[RELEVANCE] && await planNeeds(s, t);
+  if (plan?.owner.id === t.id) return plan.who === 'agent' ? 'review-plan' : 'ask-plan';
+  const kids = await s.children(t.id);
+  if (t.status === 'verified' || (kids.length && kids.every((c) => ['done', 'archived'].includes(c.status)))) {
+    const gate = await resultNeeds(s, t);
+    return gate ? (gate.who === 'agent' ? 'review-result' : 'ask-result') : t.status === 'verified' ? 'review' : 'planner';
   }
+  return ready.has(t.id) && !(await planNeeds(s, t)) ? 'build' : null;
 }
-
-// Verified work, and plans held by their gate: who each is waiting for.
-async function gated(s, rows) {
-  const out = [];
-  for (const t of rows) {
-    if (t.status === 'verified' && !reviewing(t)) {
-      const gate = await resultMissing(s, t);
-      out.push({ id: t.id, needs: gate?.missing === 'maintainer' ? 'maintainer' : 'review', title: t.title });
-    } else if (t.metadata?.[RELEVANCE] && !['done', 'archived'].includes(t.status)) {
-      const plan = await planMissing(s, t);
-      if (plan) out.push({ id: t.id, needs: t.metadata[RELEVANCE] === 'high' ? 'maintainer' : 'plan review', title: t.title });
-    }
-  }
-  return out;
-}
+const WHO = { build: 'worker', 'review-plan': 'plan review', 'review-result': 'review', review: 'review', 'ask-plan': 'maintainer', 'ask-result': 'maintainer', unblock: 'maintainer', planner: 'planner' };
 
 async function tick(input, ctx) {
   const report = { renewed: [], freed: [], retried: [], stopped: [], needs: [] };
   const retry = [];
   await withStore(async (s) => {
     for (const t of await s.projectTasks(ctx.project)) {
-      const run = t.metadata?.[RUN];
-      if (t.status === 'claimed' && run?.id) {
-        if (here(run) && alive(run.pid)) {
-          // Still running: keep its claim — unless it ran out and someone has since taken what it touches.
-          let taken = null;
-          if (t.claim_expires <= new Date()) {
-            try { await clash(s, t, t.scope); } catch (err) { if (!(err instanceof Refused)) throw err; taken = err.message; }
-          }
-          if (taken) { await free(s, t, `${run.by}'s claim ran out and ${taken}`); report.freed.push(t.id); } else { await s.lease(t.id, t.claimed_by, LAUNCH_TTL); report.renewed.push(t.id); }
-        } else if (gone(run) || t.claim_expires <= new Date()) {
-          await free(s, t, `${run.by ?? t.claimed_by}'s run ended without handing the task back${run.log ? ` — its log: ${run.log}` : ''}`);
-          report.freed.push(t.id);
-        }
+      const r = current(t);
+      if (r && here(r) && alive(r.pid)) {
+        await s.update(t.id, { metadata: { ...t.metadata, [RUN]: { ...r, expires: later() } } });
+        if (r.role === 'build') await s.lease(t.id, t.claimed_by, LAUNCH_TTL);
+        report.renewed.push(t.id);
+      } else if (r && (gone(r) || Date.parse(r.expires) <= Date.now())) {
+        const { [RUN]: _, ...meta } = t.metadata;
+        await s.update(t.id, r.role === 'build' ? { status: 'open', claimed_by: null, claim_expires: null, metadata: unstamped({ metadata: meta }) } : { metadata: meta });
+        const stop = await failed(s, t.id, `${r.by}'s run ended without ${r.role === 'build' ? 'handing the task back' : 'a verdict'}${r.log ? ` — its log: ${r.log}` : ''}`);
+        (stop ? report.stopped : report.freed).push(t.id);
       }
-      const review = t.metadata?.[REVIEW];
-      if (t.status === 'verified' && review) {
-        if (here(review) && alive(review.pid)) {
-          await s.update(t.id, { metadata: { ...t.metadata, [REVIEW]: { ...review, expires: new Date(Date.now() + LAUNCH_TTL * 60_000).toISOString() } } });
-          report.renewed.push(t.id);
-        } else if (!reviewing(t)) {
-          const { [REVIEW]: _, ...meta } = t.metadata;
-          await s.update(t.id, { metadata: meta });
-          await strike(s, t, `${review.by}'s review ended without a verdict${review.log ? ` — its log: ${review.log}` : ''}`);
-          report.freed.push(t.id);
-        }
-      }
-      // A check attempt past its deadline died with whoever ran it: one tick takes it over.
+      // A check attempt past its deadline died with whoever ran it, or could not run: one tick takes it over.
       const deadline = Date.parse(t.metadata?.[SINCE] ?? 0) + CHECK_TIMEOUT_MS * Math.max(1, checksFor(t.project).length) + 60_000;
       if (t.status === 'submitted' && deadline < Date.now()) {
-        if (t.metadata?.[STRUCK] !== t.metadata?.[ATTEMPT]) await strike(s, t, 'its checks never finished — running them again');
+        if (await failed(s, t.id, 'its checks did not finish — running them again')) { report.stopped.push(t.id); continue; }
         await s.update(t.id, { metadata: attempt(await load(s, t.id)) });
         retry.push(await load(s, t.id));
       }
     }
-    await breaker(s, ctx, report);
   });
-  // What the breaker just stopped is not run again.
-  for (const t of retry.filter((r) => !report.stopped.includes(r.id))) report.retried.push({ id: t.id, status: (await verify(t)).status });
-  await withStore(async (s) => {
-    // A retry that failed at the limit stops here, before anything is launched for it.
-    if (retry.length) await breaker(s, ctx, report);
-    const rows = await s.projectTasks(ctx.project);
-    const kids = (t) => rows.filter((c) => c.parent === t.id);
-    report.needs = [
-      ...(await Promise.all((await s.ready({ project: ctx.project })).map(async (t) => ((await planMissing(s, await load(s, t.id))) ? null : { id: t.id, needs: 'worker', title: t.title })))).filter(Boolean),
-      ...(await gated(s, rows)),
-      ...rows.filter((t) => t.status === 'proposed' || (t.status === 'open' && kids(t).length && kids(t).every((c) => ['done', 'archived'].includes(c.status))))
-        .map((t) => ({ id: t.id, needs: 'planner', title: t.title })),
-      ...rows.filter((t) => t.status === 'blocked').map((t) => ({ id: t.id, needs: 'maintainer', title: t.title })),
-    ];
-  });
-  if (input.launch) report.launched = await dispatch(ctx);
-  return report;
-}
-
-// What tick --launch may start: only on roots the maintainer approved, only tasks with a goal and
-// attempts left, only with review on. launch itself holds max_concurrency and one run per worktree.
-async function dispatch(ctx) {
-  const candidates = await withStore(async (s) => {
-    const rows = await s.projectTasks(ctx.project);
+  for (const t of retry) report.retried.push({ id: t.id, status: (await verify(t)).status });
+  // Who each task waits for, and with --launch one run for the next rated step: reviews before new work.
+  const steps = await withStore(async (s) => {
     const ready = new Set((await s.ready({ project: ctx.project })).map((t) => t.id));
-    const ok = [];
-    for (const t of rows) if ((t.status === 'verified' || ready.has(t.id)) && !(await unfit(s, t))) ok.push(t);
-    // Reviews first: finished work waiting is cheaper to close than new work to start.
-    return ok.sort((a, b) => (b.status === 'verified') - (a.status === 'verified')).map((t) => t.id);
+    const out = [];
+    for (const t of await s.projectTasks(ctx.project)) {
+      const step = await next(s, t, ready);
+      if (step) out.push({ t, step, auto: UNATTENDED.includes(step) && !!t.goal.trim() && !!(await riskOf(s, t)) });
+    }
+    return out;
   });
-  const started = [];
-  for (const taskId of candidates) {
+  report.needs = steps.map(({ t, step }) => ({ id: t.id, needs: WHO[step], title: t.title }));
+  if (!input.launch) return report;
+  report.launched = [];
+  for (const { t } of steps.filter((x) => x.auto).sort((a, b) => UNATTENDED.indexOf(a.step) - UNATTENDED.indexOf(b.step))) {
     try {
-      started.push(await launch({ id: taskId }, ctx, { bounded: true }));
+      report.launched.push(await launch({ id: t.id }, ctx, { bounded: true }));
+      break;
     } catch (err) {
       if (!(err instanceof Refused)) throw err;
-      if (err.full) break;
-      started.push({ id: taskId, refused: err.message });
+      if (err.busy) break;
+      report.launched.push({ id: t.id, refused: err.message });
     }
   }
-  return started;
+  return report;
 }
+const UNATTENDED = ['review-result', 'review-plan', 'build'];
 
-// Why tick --launch may not start a run for this task, or null. Rated work goes by its gates; unrated
-// work needs review on and the maintainer's approval of its root, as before.
-async function unfit(s, t) {
-  if (!t.goal.trim()) return `${t.id} has no goal`;
-  if (allowance(t) <= 0) return `${t.id} has no attempts left`;
-  const rated = (await planOwner(s, t)) || (await riskOf(s, t));
-  if (!rated) {
-    if (!config().review) return 'review is off: unrated work runs unattended only with "review": true in ~/.idle/config.json';
-    const root = await load(s, t.root);
-    if (!root.metadata?.approved && !(root.metadata?.[APPROVALS] ?? []).some((a) => a.stage === 'plan' && a.human && a.verdict === 'approve')) return `${root.id} is not approved by the maintainer`;
-  }
-  if (t.status === 'verified') {
-    if (reviewing(t)) return `${t.id} is being reviewed`;
-    const gate = await resultMissing(s, t);
-    // When only the maintainer's decision is left, no agent review is started for it.
-    if (gate?.missing === 'maintainer') return `${t.id} waits for the maintainer`;
-    return null;
-  }
-  return planMissing(s, t);
-}
-
-const BUILD = (t, by) => `You are ${by}, a builder that idle launched for task ${t.id}. Load the /build skill and build it; the brief below is your task. It is already claimed for you, and your identity in the record is set (IDLE_BY, IDLE_RUN) — do not pass --by. Hand back in exactly one way: submit it (idle task --id ${t.id} --status submitted), block it with --feedback, or propose children and release it. Never leave it claimed.`;
-const REVIEWER = (t, by, worktree) => `You are ${by}, a reviewer that idle launched for task ${t.id}, which you did not build. Load the /review skill and review it in ${worktree}: read the whole diff. Your identity in the record is set (IDLE_BY, IDLE_RUN) — do not pass --by. Then give the verdict in the record: idle approve ${t.id} --result, or idle approve ${t.id} --result --reject --note naming the blocking findings.`;
+const PROMPTS = {
+  build: (t, by) => `You are ${by}, a builder that idle launched for task ${t.id}. Load the /build skill and build it; the brief below is your task. It is already claimed for you, and your identity in the record is set (IDLE_BY) — do not pass --by. Hand back in exactly one way: submit it (idle task --id ${t.id} --status submitted), block it with --feedback, or propose children and release it. Never leave it claimed.`,
+  'review-result': (t, by, worktree) => `You are ${by}, a reviewer that idle launched for task ${t.id}, which you did not build. Load the /review skill and review the result in ${worktree}: read the whole diff, and try it the way it is used. Your identity in the record is set (IDLE_BY) — do not pass --by. Then give the verdict in the record: idle approve ${t.id} --result, or idle approve ${t.id} --result --reject --note naming the blocking findings.`,
+  'review-plan': (t, by) => `You are ${by}, a reviewer that idle launched for task ${t.id}, to challenge its plan, which you did not write. Load the /review skill and judge the goal and plan below against what the maintainer asked for. Your identity in the record is set (IDLE_BY) — do not pass --by. Then give the verdict in the record: idle approve ${t.id} --plan, or idle approve ${t.id} --plan --reject --note naming what must change.`,
+};
 
 async function launch(input, ctx, { bounded = false } = {}) {
   const all = harnesses();
@@ -825,32 +668,25 @@ async function launch(input, ctx, { bounded = false } = {}) {
   const runId = id('R');
   const job = await withStore(async (s) => {
     const task = await load(s, input.id);
-    const role = task.status === 'verified' ? 'review' : 'build';
+    const step = await next(s, task, new Set((await s.ready({ root: task.root })).map((t) => t.id)));
+    const role = step?.startsWith('review-') ? step : step === 'review' ? 'review-result' : 'build';
+    if (current(task)) refuse(`${task.id} already has a run: ${current(task).by}`);
+    if (bounded) {
+      if (!UNATTENDED.includes(step)) refuse(`${task.id} has nothing to run now`);
+      // Inside the reservation's own transaction, so two ticks at once cannot both start one.
+      const busy = (await s.projectTasks(task.project)).find((t) => current(t) || t.status === 'submitted');
+      if (busy) throw Object.assign(new Refused(`${busy.id} is ${busy.status === 'submitted' ? 'being checked' : `worked on by ${current(busy).by}`}`), { busy: true });
+    }
     // Review from another family than the one that built it, when one is installed.
     const built = task.metadata?.[RUN]?.harness;
-    const harness = input.harness ?? (role === 'review' ? usable.find((h) => h !== built) ?? built : usable[0]) ?? names[0];
+    const harness = input.harness ?? (role === 'build' ? usable[0] : usable.find((h) => h !== built) ?? built) ?? names[0];
     if (!Array.isArray(all[harness])) refuse(`no harness "${harness}" — name one of ${names.join(', ')}, or add it to ~/.idle/config.json "harnesses"`);
-    const by = `${role === 'review' ? 'reviewer' : 'builder'}-${runId.slice(2)}/${harness}`;
+    if (!installed(all[harness][0])) refuse(`${harness} is not installed here (${all[harness][0]})`);
+    const by = `${role === 'build' ? 'builder' : 'reviewer'}-${runId.slice(2)}/${harness}`;
     const worktree = resolve((await worktreeOf(s, task)) ?? workdir());
-    if (bounded) {
-      // Inside the reservation's own transaction, so two ticks at once cannot both pass it, and what
-      // made the task eligible still holds when it starts.
-      const why = await unfit(s, task);
-      if (why) refuse(why);
-      const running = (await s.projectTasks(task.project)).filter(working);
-      if (running.length >= limits().concurrency) throw Object.assign(new Refused(`max_concurrency: ${running.length} runs are going`), { full: true });
-      for (const t of running) if (resolve((await worktreeOf(s, t)) ?? workdir()) === worktree) refuse(`${t.id} already has a run in ${worktree}`);
-    }
-    const mark = { id: runId, by, harness, host: hostname(), at: new Date().toISOString() };
-    if (role === 'build') {
-      await move(s, task, 'claimed', { ttl: LAUNCH_TTL }, { ...ctx, by, run: runId });
-      await s.update(task.id, { metadata: { ...(await load(s, task.id)).metadata, [RUN]: mark } });
-    } else {
-      if (reviewing(task)) refuse(`${task.id} is already being reviewed by ${task.metadata[REVIEW].by}`);
-      await s.update(task.id, { metadata: { ...task.metadata, [REVIEW]: { ...mark, expires: new Date(Date.now() + LAUNCH_TTL * 60_000).toISOString() } } });
-    }
-    const text = `${role === 'review' ? REVIEWER(task, by, worktree) : BUILD(task, by)}\n\n${await brief(s, await load(s, task.id))}`;
-    return { id: task.id, role, by, harness, worktree, prompt: text };
+    if (role === 'build') await move(s, task, 'claimed', { ttl: LAUNCH_TTL }, { ...ctx, by });
+    await s.update(task.id, { metadata: { ...(await load(s, task.id)).metadata, [RUN]: { role, by, harness, host: hostname(), expires: later() } } });
+    return { id: task.id, role, by, harness, worktree, prompt: `${PROMPTS[role](task, by, worktree)}\n\n${await brief(s, await load(s, task.id))}` };
   });
 
   const log = join(home(), 'runs', `${runId}.log`);
@@ -859,32 +695,19 @@ async function launch(input, ctx, { bounded = false } = {}) {
   const fill = { prompt: job.prompt, name: job.by, worktree: job.worktree, idle_home: home(), git_dir: git.status === 0 ? git.stdout.trim() : job.worktree, task: job.id };
   const argv = all[job.harness].map((a) => String(a).replace(/\{(\w+)\}/g, (m, k) => (Object.hasOwn(fill, k) ? fill[k] : m)));
   const fd = openSync(log, 'a');
-  const child = await new Promise((done) => {
-    const c = spawn(argv[0], argv.slice(1), {
-      cwd: job.worktree, detached: true, stdio: ['ignore', fd, fd],
-      env: { ...process.env, IDLE_BY: job.by, IDLE_RUN: runId, IDLE_PROJECT: ctx.project, IDLE_PROJECT_DIR: job.worktree },
-    });
-    c.once('spawn', () => done(c));
-    c.once('error', (err) => done({ error: err }));
+  const child = spawn(argv[0], argv.slice(1), {
+    cwd: job.worktree, detached: true, stdio: ['ignore', fd, fd],
+    env: { ...process.env, IDLE_BY: job.by, IDLE_PROJECT: ctx.project, IDLE_PROJECT_DIR: job.worktree },
   });
+  child.on('error', () => {}); // with no pid, tick frees the reservation once it expires
   closeSync(fd);
-  const key = job.role === 'review' ? REVIEW : RUN;
-  const result = await withStore(async (s) => {
+  child.unref();
+  return withStore(async (s) => {
     const task = await load(s, job.id);
-    if (task.metadata?.[key]?.id !== runId) return { launched: job.id, by: job.by, note: 'the task moved before the run was recorded', log };
-    if (child.error) {
-      // Nothing started: give the claim or the review back, and count it — a missing harness is a failure too.
-      const { [key]: _, ...meta } = task.metadata;
-      await s.update(task.id, job.role === 'build' ? { status: 'open', claimed_by: null, claim_expires: null, metadata: meta } : { metadata: meta });
-      await strike(s, task, `could not start ${job.harness}: ${child.error.code ?? child.error.message} (${argv[0]})`);
-      return null;
-    }
-    await s.update(task.id, { metadata: { ...task.metadata, [key]: { ...task.metadata[key], pid: child.pid, log } } });
+    if (task.metadata?.[RUN]?.by !== job.by) return { launched: job.id, by: job.by, note: 'the task moved before the run was recorded', log };
+    await s.update(task.id, { metadata: { ...task.metadata, [RUN]: { ...task.metadata[RUN], pid: child.pid, log } } });
     return { launched: job.id, role: job.role, by: job.by, harness: job.harness, pid: child.pid, worktree: job.worktree, log };
   });
-  if (!result) refuse(`could not start ${job.harness}: ${child.error.code ?? child.error.message} (${argv[0]})`);
-  child.unref?.();
-  return result;
 }
 
 const CHECK_TIMEOUT_MS = Number(process.env.IDLE_CHECK_TIMEOUT_MS) || 15 * 60_000;
@@ -939,21 +762,21 @@ function runChecks(task, worktree) {
 async function verify(submitted) {
   // The worktree is usually recorded once, on the root; a task may name its own.
   const where = await withStore((s) => worktreeOf(s, submitted));
-  const { failed, unrun, checked } = runChecks(submitted, where ?? undefined);
+  const { failed: broke, unrun, checked } = runChecks(submitted, where ?? undefined);
   return withStore(async (s) => {
     const task = await load(s, submitted.id);
     if (task.status !== 'submitted' || task.metadata?.[ATTEMPT] !== submitted.metadata?.[ATTEMPT]) return task;
     if (unrun) {
-      // Counted now, once, and due for tick's next pass rather than after a whole timeout.
+      // Due at tick's next pass, which runs them again and counts it.
       await note(s, task.id, 'verdict', `checks could not run — ${unrun}`);
-      await s.bump(task.id, 'strikes');
-      await s.update(task.id, { metadata: { ...(await load(s, task.id)).metadata, [STRUCK]: task.metadata[ATTEMPT], [SINCE]: new Date(0).toISOString() } });
+      await s.update(task.id, { metadata: { ...(await load(s, task.id)).metadata, [SINCE]: new Date(0).toISOString() } });
       return load(s, task.id);
     }
-    if (failed) {
-      await note(s, task.id, 'verdict', `checks failed — ${failed}`);
+    if (broke) {
+      await note(s, task.id, 'verdict', `checks failed — ${broke}`);
       await s.bump(task.id, 'check_failures');
       await s.update(task.id, { status: 'open', claimed_by: null, metadata: unstamped(await load(s, task.id)) });
+      await failed(s, task.id);
       return load(s, task.id);
     }
     await verified(s, task, checked);
