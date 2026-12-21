@@ -291,7 +291,7 @@ export const OPS = [
         const was = await load(s, taskId);
         // A worktree does not move under a run working in it.
         if (input.id && fields.metadata?.worktree !== was.metadata?.worktree) {
-          const busy = (await s.treeRows(was.root)).find((t) => building(t) || reviewing(t));
+          const busy = (await s.treeRows(was.root)).find(working);
           if (busy) refuse(`${busy.id} has a run working in the current worktree — change it when the run is done`);
         }
         fields.metadata = keepSystem(was.metadata, fields.metadata);
@@ -470,6 +470,10 @@ const gone = (r) => here(r) && !alive(r.pid);
 // A run holds only the status it was started for: a builder a claimed task, a reviewer a verified one.
 const building = (t) => t.status === 'claimed' && !!t.metadata?.[RUN]?.id && t.claim_expires > new Date() && !gone(t.metadata[RUN]);
 const reviewing = (t) => { const r = t.metadata?.[REVIEW]; return t.status === 'verified' && !!r && !gone(r) && Date.parse(r.expires) > Date.now(); };
+// A run whose process is alive here is still working, even if its lease ran out before tick renewed it.
+const working = (t) => building(t) || reviewing(t)
+  || (t.status === 'claimed' && here(t.metadata?.[RUN]) && alive(t.metadata[RUN].pid))
+  || (t.status === 'verified' && here(t.metadata?.[REVIEW]) && alive(t.metadata[REVIEW].pid));
 
 // What the system writes never fails a pass: a full log loses its oldest lines instead.
 async function note(s, taskId, field, text) {
@@ -611,7 +615,7 @@ async function launch(input, ctx, { bounded = false } = {}) {
       if (!root.metadata?.approved) refuse(`${root.id} is not approved by the maintainer`);
       if (!task.goal.trim()) refuse(`${task.id} has no goal`);
       if (allowance(task) <= 0) refuse(`${task.id} has no attempts left`);
-      const running = (await s.projectTasks(task.project)).filter((t) => building(t) || reviewing(t));
+      const running = (await s.projectTasks(task.project)).filter(working);
       if (running.length >= limits().concurrency) throw Object.assign(new Refused(`max_concurrency: ${running.length} runs are going`), { full: true });
       for (const t of running) if (resolve((await worktreeOf(s, t)) ?? workdir()) === worktree) refuse(`${t.id} already has a run in ${worktree}`);
     }

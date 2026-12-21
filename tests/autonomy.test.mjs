@@ -304,6 +304,12 @@ test('a worktree does not move under a run working in it', async () => {
   const work = create('Running', '--parent', root, '--goal', 'x');
   run('launch', work, '--harness', 'claude');
   assert.match(task('--id', root, '--meta', JSON.stringify({ worktree: join(env.IDLE_HOME, 'elsewhere') })).err, /has a run working in the current worktree/);
+  // Its lease runs out before tick renews it: the process is still working there.
+  spawnSync(process.execPath, ['--input-type=module', '-e', `
+    const { withStore } = await import(${JSON.stringify(resolve(bin, '../../src/store.mjs'))});
+    await withStore(async (s) => s.update(${JSON.stringify(work)}, { claim_expires: new Date(Date.now() - 1000) }));
+  `], { env, encoding: 'utf8' });
+  assert.match(task('--id', root, '--meta', JSON.stringify({ worktree: join(env.IDLE_HOME, 'elsewhere') })).err, /has a run working/, 'expired but alive still holds');
   await until(() => run('tick').json.freed.includes(work));
   assert.equal(task('--id', root, '--meta', JSON.stringify({ worktree: join(env.IDLE_HOME, 'elsewhere') })).code, 0, 'and moves once it is done');
 });
