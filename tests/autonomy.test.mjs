@@ -24,6 +24,7 @@ require('node:fs').appendFileSync(process.env.FAKE_SEEN, JSON.stringify({ name: 
 const mode = process.env.FAKE_MODE ?? 'work';
 if (process.env.FAKE_SLOW) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.FAKE_SLOW));
 if (!id || mode === 'silent') process.exit(0);
+if (mode === 'dirty') require('node:fs').writeFileSync('left-behind.txt', 'uncommitted');
 if (prompt.includes('a reviewer')) { idle('task', '--id', id, '--status', 'done', '--by', 'someone-else'); process.exit(0); }
 idle('task', '--id', id, '--status', 'submitted', '--by', 'not-me');
 if (mode === 'impostor') process.stdout.write(idle('task', '--id', id, '--status', 'done', '--by', 'a-reviewer').stderr);
@@ -64,8 +65,8 @@ function sandbox(config = () => ({})) {
 }
 
 test('a lease means something: expired or replaced holders cannot act, even under the same name', async () => {
-  const { task, create, as } = sandbox();
-  const root = create('Leases that hold');
+  const { repo, task, create, as } = sandbox();
+  const root = create('Leases that hold', '--meta', JSON.stringify({ worktree: repo }));
   const work = create('Some work', '--parent', root, '--scope', 'src/a');
   task('--id', work, '--status', 'claimed', '--ttl', '0.01', '--by', 'alice');
   await wait(1200);
@@ -173,7 +174,8 @@ test('a launched builder cannot close its own work; a reviewer from another harn
   env.FAKE_MODE = 'impostor';
   run('launch', work, '--harness', 'claude');
   await until(() => run('show', work).json.task.status === 'verified');
-  const builderSaw = readFileSync(run('show', work).json.task.metadata['idle:run'].log, 'utf8');
+  const log = run('show', work).json.task.metadata['idle:run'].log;
+  const builderSaw = await until(() => readFileSync(log, 'utf8').includes('closes it') && readFileSync(log, 'utf8'));
   assert.match(builderSaw, /a reviewer who did not closes it/, 'the builder run tried to close its own work and was refused');
 
   env.FAKE_MODE = 'work';
@@ -197,7 +199,7 @@ test('a launched builder cannot close its own work; a reviewer from another harn
 
 test('tick --launch starts work only on approved roots, with a goal, with review on, one at a time', async () => {
   const { env, repo, run, create, until } = sandbox(() => ({ review: true }));
-  env.FAKE_MODE = 'silent';
+  env.FAKE_MODE = 'silent'; env.FAKE_SLOW = '3000'; // alive while tick decides what else to start
   const plain = create('Not approved', '--goal', 'x', '--meta', JSON.stringify({ worktree: repo }));
   create('Ready but not approved', '--parent', plain, '--goal', 'x');
   const approved = create('Approved', '--goal', 'x', '--meta', JSON.stringify({ worktree: repo, approved: 'the maintainer approved the plan' }));
@@ -214,4 +216,62 @@ test('tick --launch starts work only on approved roots, with a goal, with review
   const r = off.create('Approved', '--goal', 'x', '--meta', JSON.stringify({ worktree: off.repo, approved: 'yes' }));
   off.create('Work', '--parent', r, '--goal', 'x');
   assert.match(off.run('tick', '--launch').json.launched.skipped, /review is off/);
+});
+
+test('launched work is verified only as committed work, with or without checks', async () => {
+  const { env, repo, run, create, until } = sandbox(() => ({ review: true }));
+  env.FAKE_MODE = 'dirty';
+  const root = create('Dirty runs', '--meta', JSON.stringify({ worktree: repo }));
+  const work = create('Leaves a file behind', '--parent', root, '--goal', 'x');
+  run('launch', work, '--harness', 'claude');
+  const back = await until(() => { const t = run('show', work).json.task; return t.status === 'open' && t; });
+  assert.match(back.verdict, /uncommitted work — commit it/, 'no checks configured, and still held to a clean commit');
+  assert.equal(back.metadata.check_failures, 1, 'and it counts');
+});
+
+test('a reviewer that never gives a verdict, and a harness that cannot start, count toward max_attempts', async () => {
+  const { env, repo, run, create, until } = sandbox(() => ({ review: true, max_attempts: 2, harnesses: { ghost: ['/no/such/harness', '{prompt}'] } }));
+  const root = create('Failing reviews', '--meta', JSON.stringify({ worktree: repo }));
+  const work = create('Reviewed by nobody', '--parent', root, '--goal', 'x');
+  run('launch', work, '--harness', 'claude');
+  await until(() => run('show', work).json.task.status === 'verified');
+  env.FAKE_MODE = 'silent';
+  run('launch', work, '--harness', 'codex');
+  await until(() => run('tick').json.freed.includes(work) || run('show', work).json.task.metadata.strikes);
+  assert.equal(run('show', work).json.task.metadata.strikes, 1, 'a silent reviewer is one strike');
+  assert.match(run('launch', work, '--harness', 'ghost').err, /could not start ghost: ENOENT/);
+  assert.equal(run('show', work).json.task.metadata.strikes, 2, 'so is a harness that cannot start');
+  run('tick');
+  assert.equal(run('show', work).json.task.status, 'blocked', 'verified work that cannot get reviewed stops too');
+});
+
+test('two ticks at once start no more than max_concurrency runs, even in different worktrees', async () => {
+  const { env, run, create } = sandbox(() => ({ review: true, max_concurrency: 1 }));
+  env.FAKE_MODE = 'silent'; env.FAKE_SLOW = '4000';
+  for (const name of ['one', 'two']) {
+    const wt = join(env.IDLE_HOME, name);
+    mkdirSync(wt); spawnSync('git', ['init', '-q'], { cwd: wt });
+    const r = create(`Root ${name}`, '--goal', 'x', '--meta', JSON.stringify({ worktree: wt, approved: 'yes' }));
+    create(`Work ${name}`, '--parent', r, '--goal', 'x');
+  }
+  await Promise.all([0, 1].map(() => new Promise((done) => spawn(process.execPath, [bin, 'tick', '--launch'], { env, stdio: 'ignore' }).on('exit', done))));
+  const claimed = run('list', '--all').json.flatMap((r) => run('list', '--root', r.id).out.match(/\[claimed /g) ?? []);
+  assert.equal(claimed.length, 1, 'one run, though two worktrees were free');
+});
+
+test('a full log never stops tick, and a harness switched off is never picked', async () => {
+  const { env, repo, run, task, create, until } = sandbox(() => ({ review: true, harnesses: { codex: null, agy: null } }));
+  const root = create('Long logs', '--meta', JSON.stringify({ worktree: repo }));
+  const work = create('Has said a lot', '--parent', root, '--goal', 'x');
+  for (let i = 0; i < 8; i++) task('--id', work, '--verdict', `${i} ${'x'.repeat(950)}`, '--by', 'reviewer');
+  env.FAKE_MODE = 'silent';
+  run('launch', work);
+  const ticked = await until(() => { const r = run('tick'); return r.json?.freed?.includes(work) && r; });
+  assert.equal(ticked.code, 0, 'the strike fit by dropping the oldest lines');
+  assert.match(run('show', work).json.task.verdict, /run ended without handing the task back/);
+
+  env.FAKE_MODE = 'work';
+  run('launch', work);
+  await until(() => run('show', work).json.task.status === 'verified');
+  assert.equal(run('launch', work).json.harness, 'claude', 'codex and agy are off: the review stays where it can run');
 });

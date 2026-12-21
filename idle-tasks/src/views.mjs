@@ -17,6 +17,9 @@ export function tree(rows) {
   return lines.join('\n');
 }
 
+// Where a launched run works, so others can find it: ` (claude on host, log …)`.
+export const whereRuns = (run) => (run?.harness ? ` (${run.harness} on ${run.host}${run.log ? `, log ${run.log}` : ''})` : '');
+
 const kindTag = (m) => (m.kind && m.kind !== 'decision' ? ` [${m.kind}]` : '');
 const rejectedTag = (m) => (m.rejected?.length ? ` (rejected: ${m.rejected.join(', ')})` : '');
 const formatBriefMemory = (m) => `${m.id}${kindTag(m)}: ${m.summary}${m.details ? ` — ${firstLine(m.details)}` : ''}${rejectedTag(m)}`;
@@ -72,7 +75,7 @@ export async function state(s, root) {
   const proj = await s.projectMemories(root.project); // newest first
   const superseded = [...made, ...proj].filter((m) => m.status === 'superseded').map((m) => m.id);
   const ready = await s.ready({ root: root.id });
-  const claims = await s.liveClaims(root.id);
+  const claims = await s.liveClaims({ root: root.id });
   const memories = made.filter((m) => m.status === 'active' && m.kind !== 'retro').slice(0, 10);
   const retros = made.filter((m) => m.status === 'active' && m.kind === 'retro');
   const projectMemory = proj.filter((m) => m.status === 'active' && m.kind !== 'retro').slice(0, 20);
@@ -88,7 +91,11 @@ export async function state(s, root) {
       return why ? `${t.id} submitted, but its checks could not run: ${why} — fix that and submit it again: **${t.title}**`
         : `${t.id} submitted, but its checks never finished — submit it again to re-run them: **${t.title}**`;
     }),
-    ...rows.filter((t) => t.status === 'verified').map((t) => `${t.id} verified, waiting for review: **${t.title}**${checkedTag(t)}`),
+    ...rows.filter((t) => t.status === 'verified').map((t) => {
+      const r = t.metadata?.['idle:review'];
+      return r && Date.parse(r.expires) > Date.now() ? `${t.id} verified, being reviewed by ${r.by}${whereRuns(r)}: **${t.title}**`
+        : `${t.id} verified, waiting for review: **${t.title}**${checkedTag(t)}`;
+    }),
     ...rows.filter((t) => t.status === 'open' && kids(t).length && kids(t).every((c) => !open(c)))
       .map((t) => `${t.id} every child is done — is the goal reached? **${t.title}**`),
     ...rows.filter((t) => open(t) && t.memory_refs.some((m) => superseded.includes(m)))
@@ -98,7 +105,6 @@ export async function state(s, root) {
   const COUNTERS = { check_failures: 'failed checks', review_bounces: 'came back from review', reopens: 'reopened', strikes: 'runs or checks that never finished' };
   const tries = rows.map((t) => [t, Object.entries(COUNTERS).filter(([k]) => Number(t.metadata?.[k]) > 0).map(([k, label]) => `${t.metadata[k]} ${label}`)])
     .filter(([, counts]) => counts.length);
-  const where = (c) => { const r = c.metadata?.['idle:run']; return r?.harness ? ` (${r.harness} on ${r.host}${r.log ? `, log ${r.log}` : ''})` : ''; };
   const done = rows.filter((t) => t.status === 'done').sort((a, b) => b.updated_at - a.updated_at).slice(0, 10);
 
   return [
@@ -108,7 +114,7 @@ export async function state(s, root) {
     section('Feedback from the work', feedback.map((t) => `**${t.id} ${t.title}**\n${t.feedback}`).join('\n')),
     section('Tree', `\`\`\`\n${tree(rows)}\n\`\`\``),
     section('Ready to claim', bullets(ready, (t) => `${t.id} ${t.title}`)),
-    section('Live claims', bullets(claims, (c) => `${c.id} ${c.claimed_by}${where(c)} — ${c.scope.join(', ') || 'no scope'}`)),
+    section('Live claims', bullets(claims, (c) => `${c.id} ${c.claimed_by}${whereRuns(c.metadata?.['idle:run'])} — ${c.scope.join(', ') || 'no scope'}`)),
     section('Attempts', bullets(tries, ([t, counts]) => `${t.id} ${t.title}: ${counts.join(', ')}`)),
     section('Recently done — contradict what is not', bullets(done, (t) => `${t.id} **${t.title}** — ${firstLine(t.goal)}${checkedTag(t)}`)),
     section('Project memory', bullets(projectMemory, formatStateMemory)),

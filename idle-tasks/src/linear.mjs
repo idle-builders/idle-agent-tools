@@ -50,11 +50,14 @@ function states(all) {
   for (const [status, state] of Object.entries(to)) if (!state) throw new Error(`the Linear team has no workflow state for "${status}"`);
   return to;
 }
-function status(state, blocked, recorded) {
+function status(state, blocked, recorded, hasReview) {
   switch (state?.type) {
     case 'triage': case 'backlog': return 'proposed';
     case 'unstarted': return blocked ? 'blocked' : 'open';
-    case 'started': return /review/i.test(state.name) ? (recorded === 'verified' ? 'verified' : 'submitted') : 'claimed';
+    case 'started':
+      if (/review/i.test(state.name)) return recorded === 'verified' ? 'verified' : 'submitted';
+      // A team with no review state keeps submitted and verified in its one started state.
+      return !hasReview && ['submitted', 'verified'].includes(recorded) ? recorded : 'claimed';
     case 'completed': return 'done';
     case 'canceled': case 'duplicate': return 'archived';
     default: return recorded ?? 'open';
@@ -83,7 +86,7 @@ async function load(linear, cfg, label) {
     }
     tasks.push({ ...base, parent: idOf.get(i.parentId) ?? null, title: i.title, ...parse(i.description),
       scope: m.scope ?? [], needs: m.needs ?? [], memory_refs: m.memory_refs ?? m.decision_refs ?? [],
-      status: status(state, i.labelIds.includes(labels.get('blocked')), m.status),
+      status: status(state, i.labelIds.includes(labels.get('blocked')), m.status, team.states.some((st) => st.type === 'started' && /review/i.test(st.name))),
       claimed_by: m.claimed_by ?? null, claim_expires: date(m.claim_expires), feedback: m.feedback ?? '', verdict: m.verdict ?? '',
       outcome: m.outcome ?? '',
       metadata: m.metadata ?? {}, created_at: date(i.createdAt), updated_at: date(i.updatedAt) });
