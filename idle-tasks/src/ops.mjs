@@ -71,7 +71,8 @@ const RISK = 'idle:risk'; // low | medium | high: who reviews the result
 const PLAN_BY = 'idle:plan_by'; // who last wrote the goal or plan
 const VERDICTS = 'idle:verdicts'; // the current verdict on the plan and on the result
 const ASKING = 'idle:asking'; // the maintainer's open question: { token, stage, by, note }
-const SYSTEM = [STAMP, ATTEMPT, SINCE, FAILURES, RELEVANCE, RISK, PLAN_BY, VERDICTS, ASKING, 'check_failures', 'review_bounces', 'reopens'];
+const SESSION = 'idle:session'; // where the last claimer runs, `<harness>:<id>`: kept after it leaves, to resume it
+const SYSTEM = [STAMP, ATTEMPT, SINCE, SESSION, FAILURES, RELEVANCE, RISK, PLAN_BY, VERDICTS, ASKING, 'check_failures', 'review_bounces', 'reopens'];
 // A verdict, and an open link, hold only for what was judged: a new plan or a new result drops them.
 function unjudged(meta, stage) {
   const { [VERDICTS]: { [stage]: _, ...kept } = {}, [ASKING]: asking, ...rest } = meta ?? {};
@@ -151,8 +152,12 @@ async function move(s, task, to, input, ctx) {
 
   if (to === 'claimed') {
     // An expired lease is nobody's: renewing it is a new claim, scope check and all.
-    if (mine && live) return s.lease(task.id, ctx.by, lease(input));
-    return claim(s, task, input, ctx);
+    if (ctx.session && !/^[\w.-]+:\S+$/.test(ctx.session)) refuse(`--session is <harness>:<session id>, e.g. codex:$CODEX_THREAD_ID, not "${ctx.session}"`);
+    if (mine && live) await s.lease(task.id, ctx.by, lease(input));
+    else await claim(s, task, input, ctx);
+    const { [SESSION]: was, ...meta } = (await load(s, task.id)).metadata ?? {};
+    const session = ctx.session ?? (mine ? was : undefined); // a new claimer that says nothing leaves no stale one
+    return s.update(task.id, { metadata: { ...meta, ...(session ? { [SESSION]: session } : {}) } });
   }
   if (to === 'archived') {
     // A task is archived with everything under it — never while the system is verifying any of it.
@@ -246,6 +251,7 @@ export const OPS = [
       parent: { type: 'string', desc: 'parent task id, on create; omit to drop a new root task' },
       status: { type: 'string', desc: 'proposed | open | claimed | submitted | verified | done | blocked | archived (verified is set only by the system). A new task is open; create it as proposed when it is work you found rather than were given, for someone else to accept (open) or decline (archived). claimed = claim or renew your lease; submitted = you say the goal is reached: the system then runs the project\'s configured checks (show --brief lists them) and moves the task on, or back to open with the output; open = release, accept, unblock, fail a review, reopen, or take back someone else\'s claim (with --verdict)' },
       ttl: { type: 'string', desc: 'lease in minutes when claiming (default 30)' },
+      session: { type: 'string', desc: 'when claiming: where you run, as <harness>:<session id> (claude:$CLAUDE_CODE_SESSION_ID, codex:$CODEX_THREAD_ID, agy:$ANTIGRAVITY_CONVERSATION_ID), so whoever leads can resume you. The CLI fills it in when it can tell' },
       feedback: { type: 'string', desc: 'append for whoever plans the tree: the goal is wrong, the approach will not work, what you learned by doing. Required when blocking' },
       verdict: { type: 'string', desc: 'append why it is not done: blocking findings, the reason for reopening. Required when moving back to open' },
       outcome: { type: 'string', desc: 'append outer feedback or real-world impact: PR review comments, user feedback, business KPIs, runtime/analytics signals' },
@@ -583,9 +589,10 @@ async function tick(input, ctx) {
   await withStore(async (s) => {
     for (const t of await s.projectTasks(ctx.project)) {
       if (t.status === 'claimed' && t.claim_expires && new Date(t.claim_expires) <= new Date()) {
-        const left = t.claimed_by; // the store may hand back the row it updates
+        const session = t.metadata?.[SESSION];
+        const left = `${t.claimed_by}'s claim ran out without handing the task back${session ? ` — its session: ${session}` : ''}`; // read before the store updates the row
         await s.update(t.id, { status: 'open', claimed_by: null, claim_expires: null });
-        const stop = await failed(s, t.id, `${left}'s claim ran out without handing the task back`);
+        const stop = await failed(s, t.id, left);
         (stop ? report.stopped : report.freed).push(t.id);
       }
       // A check attempt past its deadline died with whoever ran it, or could not run: one tick takes it over.

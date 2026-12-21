@@ -17,7 +17,7 @@ const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 function sandbox(config = () => ({})) {
   const env = { ...process.env, IDLE_HOME: mkdtempSync(join(tmpdir(), 'idle-')), IDLE_PROJECT: `test-${Date.now()}` };
   homes.push(env.IDLE_HOME);
-  delete env.IDLE_DATABASE_URL; delete env.IDLE_BY;
+  for (const v of ['IDLE_DATABASE_URL', 'IDLE_BY', 'IDLE_SESSION', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'ANTIGRAVITY_CONVERSATION_ID']) delete env[v];
   if (process.env.IDLE_TEST_DATABASE_URL) env.IDLE_DATABASE_URL = process.env.IDLE_TEST_DATABASE_URL;
   // A git worktree for the work.
   const repo = join(env.IDLE_HOME, 'repo');
@@ -42,18 +42,21 @@ function sandbox(config = () => ({})) {
   return { env, repo, git, run, task, create, click };
 }
 
-test('tick hands back a claim its agent left, counts it, and stops it after max_attempts', async () => {
-  const { repo, run, task, create } = sandbox(() => ({ max_attempts: 2 }));
+test('tick hands back a claim its agent left, says where it ran, counts it, and stops it after max_attempts', async () => {
+  const { env, repo, run, task, create } = sandbox(() => ({ max_attempts: 2 }));
   const root = create('Stranded work', '--meta', JSON.stringify({ worktree: repo }));
   const work = create('Left behind', '--parent', root, '--goal', 'x');
   assert.deepEqual(run('tick').json.freed, [], 'a live claim is left alone');
+  // Where each claimer runs: said on the claim, or read from the one harness id in its shell.
+  const where = [['--session', 'claude:s-1'], []];
+  env.CODEX_THREAD_ID = 't-2';
   for (let i = 1; i <= 2; i++) {
-    task('--id', work, '--status', 'claimed', '--ttl', '0.01', '--by', `builder-${i}`); // its agent stops here
+    task('--id', work, '--status', 'claimed', '--ttl', '0.01', '--by', `builder-${i}`, ...where[i - 1]); // its agent stops here
     await wait(1000);
     run('tick');
     const t = run('show', work).json.task;
     assert.equal(t.metadata['idle:failures'], i);
-    assert.match(t.verdict, new RegExp(`builder-${i}'s claim ran out without handing the task back`), 'whoever leads sees who left it');
+    assert.match(t.verdict, new RegExp(`builder-${i}'s claim ran out without handing the task back — its session: ${['claude:s-1', 'codex:t-2'][i - 1]}`), 'whoever leads sees who left it, and where to resume it');
   }
   const stopped = run('show', work).json.task;
   assert.equal(stopped.status, 'blocked', 'what keeps failing waits for the maintainer');
@@ -63,6 +66,10 @@ test('tick hands back a claim its agent left, counts it, and stops it after max_
   task('--id', work, '--status', 'open', '--by', 'maintainer');
   run('tick');
   assert.equal(run('show', work).json.task.status, 'open', 'unblocking gives it a fresh allowance');
+  env.CLAUDE_CODE_SESSION_ID = 's-3'; // codex started from claude sees both ids: it cannot tell which is its own
+  task('--id', work, '--status', 'claimed', '--by', 'builder-3');
+  assert.equal(run('show', work).json.task.metadata['idle:session'], undefined, 'and records none rather than a wrong one');
+  assert.match(task('--id', work, '--status', 'claimed', '--by', 'builder-3', '--session', 'nowhere').err, /<harness>:<session id>/);
 });
 
 // ── Review depth by relevance and risk ────────────────────────────────────────────────────────

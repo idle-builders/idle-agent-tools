@@ -159,6 +159,19 @@ reach the record.
 What the agent does shows in the record; if it stops without handing back, its claim runs out and
 `idle tick` hands the task back.
 
+**Claim with your `session`** — where you run, as `<harness>:<id>`: `claude:$CLAUDE_CODE_SESSION_ID`,
+`codex:$CODEX_THREAD_ID`, `agy:$ANTIGRAVITY_CONVERSATION_ID`. The `idle` command fills it in when only
+one of those is set; over MCP, or when another harness started you (you then see its id too), say it.
+A subagent shares its lead's session. `show --state` lists it on the claim, and it stays after the
+agent leaves. To ask that agent something — why it stopped, what it found — resume its session headless;
+it answers with everything it saw:
+
+```bash
+claude -p -r <id> "…"
+codex exec resume <id> "…"
+agy --conversation <id> -p "…"
+```
+
 ## Review depth
 
 How much review work gets follows what is at stake. **Relevance** — how much the plan matters — decides
@@ -187,8 +200,8 @@ the card can call. A card works once, and not after what it asks about changes.
 ## Stranded work
 
 An agent that stops without handing back leaves its claim behind, and nobody may notice. `idle tick`
-does: it hands back every claim whose lease ran out, saying in `verdict` who left it, so the task shows
-up again under Needs attention in `show --state`; it re-runs checks that never finished; and it blocks a
+does: it hands back every claim whose lease ran out, saying in `verdict` who left it and its session,
+so the task shows up again under Needs attention in `show --state`; it re-runs checks that never finished; and it blocks a
 task for the maintainer once it has failed `max_attempts` times in a row — checks failed, reviews
 rejected, claims left behind. Unblocking it starts the count over. It starts nothing: who does the work
 next is the lead's call. A worker that is still going claims again before its lease runs out.
