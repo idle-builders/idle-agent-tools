@@ -73,7 +73,7 @@ when the session has them.
 | `task` | Create or update. Without `id` it creates — after searching: if similar live tasks exist it returns them instead, and `confirm` creates anyway. With `id` it changes fields, moves the task with `status`, appends `feedback`, `verdict`, or `outcome`. |
 | `memory` | Create or update, the same way (`--kind decision\|assumption\|taste\|retro`, `--summary`, `--details`, `--rejected`; omit `--task` for standing project-wide memory). `superseded-by` retires one. |
 | `show` | One task or memory. `brief`: what a worker starts from. `state`: the whole tree it belongs to — what needs attention, feedback, tree, ready, claims, recently done, project memory, decisions & assumptions, retro, outcome. |
-| `approve` | A verdict on a plan (`plan`) or a result (`result`): approve, or `reject` with a `note`. On rated work this is how a review is recorded; a result approval that completes the gate closes the work. `ask` asks the maintainer instead: the chat shows them a card where they click Approve or Reject. |
+| `approve` | A verdict on a plan (`plan`) or a result (`result`): approve, or `reject` with a `note`. On rated work this is how a review is recorded; a result approval that completes the gate closes the work. `ask` asks the maintainer instead: the chat shows them a card where they click Approve or Reject; where it shows none, `said` records their reply word for word. |
 | `list` | Root tasks of this project; with `root` one of them as a tree; with `ready` what can be claimed; with `memories` project-wide memory (or with `root` a tree's memories, with `all` or `kind` memories across the project); with `search` matching tasks, outcomes and memories across the project. |
 
 `idle help <operation>` lists every input.
@@ -200,6 +200,11 @@ The maintainer approves with a click: call the `approve` MCP tool with `ask` (no
 call shows a card) and the chat shows them a card with what they are deciding — for a result, how it is
 used and the steps to try it (pass them in `note`). Then wait: their click records it, through a tool only
 the card can call. A card works once, and not after what it asks about changes.
+
+Where the chat shows no card (a terminal, a phone, a cloud session), ask the same question in plain
+words and wait for their reply. Record it word for word as the answer to the question you opened:
+`approve <id> --result --said "<their words>"`, with `--reject` when they sent it back. Never put words
+in their mouth: only what they wrote in the chat counts.
 
 ## Stranded work
 

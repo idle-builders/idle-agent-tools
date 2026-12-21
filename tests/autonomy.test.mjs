@@ -162,3 +162,27 @@ test('the result gate: low and medium need another agent, high needs the maintai
   create('A late case', '--parent', part, '--goal', 'x');
   assert.deepEqual([part, parent].map((t) => run('show', t).json.task.status), ['open', 'open'], 'work added under finished work opens it again, up the tree');
 });
+
+test('where the chat shows no card, the maintainer answers in words and an agent records them exactly', async () => {
+  const { repo, task, create, run, click } = sandbox();
+  const root = create('Chat gate', '--meta', JSON.stringify({ worktree: repo }));
+  const t = create('Risky part', '--parent', root, '--goal', 'x', '--risk', 'high');
+  task('--id', t, '--status', 'claimed', '--by', 'builder');
+  task('--id', t, '--status', 'submitted', '--by', 'builder');
+  assert.match(run('approve', t, '--result', '--said', 'ship it', '--by', 'lead').err, /no question to the maintainer is open/, 'only an answer to a question that was asked');
+  const card = run('approve', t, '--result', '--ask', '--note', 'Try the export', '--by', 'lead').json;
+  assert.match(card.note, /--said/, 'the agent is told how, where no card shows');
+  run('approve', t, '--result', '--reject', '--said', 'The export is still empty.', '--by', 'lead');
+  const back = run('show', t).json.task;
+  assert.equal(back.status, 'open');
+  assert.match(back.verdict, /the maintainer sent the result back: "The export is still empty\." \(in the chat, relayed by lead\)/);
+
+  task('--id', t, '--status', 'claimed', '--by', 'builder');
+  task('--id', t, '--status', 'submitted', '--by', 'builder');
+  const asked = run('approve', t, '--result', '--ask', '--by', 'lead').json.card;
+  assert.equal(run('approve', t, '--result', '--said', 'Works now, ship it.', '--by', 'lead').json.status, 'done', 'their approval closes it');
+  const done = run('show', t).json.task;
+  assert.match(done.verdict, /the maintainer approved the result in the chat, relayed by lead: "Works now, ship it\."/);
+  assert.deepEqual((({ by, human, relayed, note }) => ({ by, human, relayed, note }))(done.metadata['idle:verdicts'].result), { by: 'maintainer', human: true, relayed: 'lead', note: 'Works now, ship it.' });
+  assert.match((await click(asked, 'reject')).refused, /answered/, 'and the card for that question is answered too');
+});

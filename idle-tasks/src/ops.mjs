@@ -425,13 +425,14 @@ export const OPS = [
   },
   {
     name: 'approve', standalone: true, args: ['id'],
-    summary: 'Give a verdict on a plan (--plan) or a result (--result): approve it, or --reject it with a --note. On rated work this is how a review is recorded, and a result approval that completes the gate closes the work. --ask asks the maintainer instead: over MCP the chat shows them a card with what they are deciding, and Approve and Reject.',
+    summary: 'Give a verdict on a plan (--plan) or a result (--result): approve it, or --reject it with a --note. On rated work this is how a review is recorded, and a result approval that completes the gate closes the work. --ask asks the maintainer instead: over MCP the chat shows them a card with what they are deciding, and Approve and Reject. Where the chat shows no card, ask them in plain words and record their reply with --said.',
     flags: {
       plan: { type: 'bool', desc: 'the plan of the nearest rated task above (or this one)' },
       result: { type: 'bool', desc: 'the result: a verified task, or a parent with every child done' },
       reject: { type: 'bool', desc: 'send it back; say why in --note' },
       note: { type: 'string', desc: 'why; with --ask, what the maintainer should try and look for' },
       ask: { type: 'bool', desc: 'ask the maintainer: a card in the chat, when called over MCP' },
+      said: { type: 'string', desc: "the maintainer's reply to the question --ask opened, word for word, when they answered in the chat instead of on the card; with --reject when they sent it back" },
     },
     run: (input, ctx) => approve(input, ctx),
   },
@@ -515,7 +516,7 @@ async function decide(s, id, stage, d) {
   if (stage === 'result') await judgeable(s, t);
   if (!d.human && d.by === (stage === 'plan' ? t.metadata?.[PLAN_BY] : t.claimed_by)) refuse(`${d.by} ${stage === 'plan' ? 'wrote the plan of' : 'built'} ${t.id}; another agent judges it`);
   const meta = unjudged(t.metadata, stage);
-  meta[VERDICTS] = { ...meta[VERDICTS], [stage]: { verdict: d.verdict, by: d.by, human: !!d.human, ...(d.note ? { note: d.note.slice(0, CAPS.entry) } : {}), at: new Date().toISOString() } };
+  meta[VERDICTS] = { ...meta[VERDICTS], [stage]: { verdict: d.verdict, by: d.by, human: !!d.human, ...(d.relayed ? { relayed: d.relayed } : {}), ...(d.note ? { note: d.note.slice(0, CAPS.entry) } : {}), at: new Date().toISOString() } };
   await s.update(t.id, { metadata: meta });
   const why = `${d.human ? 'the maintainer' : d.by} sent the ${stage} back${d.note ? `: ${d.note}` : ''}`;
   if (d.verdict === 'reject' && (stage === 'plan' || t.status !== 'verified')) await note(s, t.id, 'feedback', why);
@@ -526,7 +527,8 @@ async function decide(s, id, stage, d) {
 
 async function approve(input, ctx) {
   const stage = input.plan ? 'plan' : input.result ? 'result' : refuse('say --plan or --result');
-  if (input.ask) return ask(input.id, stage, input.note, ctx);
+  if (input.ask) return input.said ? refuse('--ask opens the question; --said records their answer to it') : ask(input.id, stage, input.note, ctx);
+  if (input.said) return withStore((s) => relayed(s, input.id, stage, input, ctx));
   return withStore((s) => decide(s, input.id, stage, { verdict: input.reject ? 'reject' : 'approve', by: ctx.by, note: input.note }));
 }
 
@@ -541,7 +543,7 @@ async function ask(id, stage, said, ctx) {
     await s.update(t.id, { metadata: { ...t.metadata, [ASKING]: { token, stage, by: ctx.by, ...(said ? { note: said.slice(0, CAPS.plan) } : {}) } } });
     const { task: now, note, interview } = await asked(s, t.id, token);
     return {
-      asked: t.id, stage, note: 'the maintainer reads it on the card in the chat and clicks Approve or Reject: wait for them',
+      asked: t.id, stage, note: `the maintainer reads it on the card in the chat and clicks Approve or Reject: wait for them. If the chat shows no card, ask them in plain words and record their reply word for word: idle approve ${t.id} --${stage} [--reject] --said "…"`,
       card: { id: t.id, token, stage, title: now.title, words: stage === 'plan' ? interview : now.consumer_scenario, goal: now.goal, plan: stage === 'plan' ? now.plan : undefined, from: ctx.by, note },
     };
   });
@@ -557,6 +559,19 @@ async function asked(s, id, token) {
 async function clicked(s, id, token, verdict, said) {
   const { stage } = await asked(s, id, token);
   return decide(s, id, stage, { verdict: verdict === 'approve' ? 'approve' : 'reject', by: 'maintainer', human: true, note: said });
+}
+
+// The maintainer answered in the chat rather than on the card: the agent records their words exactly,
+// as an answer to the question it opened, and the record says who relayed them.
+async function relayed(s, id, stage, input, ctx) {
+  const task = await load(s, id);
+  const t = stage === 'plan' ? (await nearest(s, task, RELEVANCE)) ?? task : task;
+  const open = t.metadata?.[ASKING];
+  if (open?.stage !== stage) refuse(`no question to the maintainer is open on the ${stage} of ${t.id}, or what it asked about changed — idle approve ${t.id} --${stage} --ask, then record their reply`);
+  const said = input.said.trim();
+  const verdict = input.reject ? 'reject' : 'approve';
+  if (verdict === 'approve') await note(s, t.id, stage === 'plan' ? 'feedback' : 'verdict', `the maintainer approved the ${stage} in the chat, relayed by ${ctx.by}: "${said}"`);
+  return decide(s, t.id, stage, { verdict, by: 'maintainer', human: true, relayed: ctx.by, note: input.reject ? `"${said}" (in the chat, relayed by ${ctx.by})` : said });
 }
 
 // ── Keeping the work alive: agents dispatch themselves; tick only notices what they left behind ──
