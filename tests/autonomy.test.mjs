@@ -3,7 +3,7 @@
 // stand-ins on PATH named claude, codex and agy that take their prompt from the argv idle builds.
 
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -22,7 +22,6 @@ const id = /for task (T-\\w+)/.exec(prompt ?? '')?.[1];
 const idle = (...a) => spawnSync(process.execPath, [process.env.IDLE_BIN, ...a], { encoding: 'utf8' });
 require('node:fs').appendFileSync(process.env.FAKE_SEEN, JSON.stringify({ name: require('node:path').basename(process.argv[1]), cwd: process.cwd(), id, by: process.env.IDLE_BY }) + '\\n');
 const mode = process.env.FAKE_MODE ?? 'work';
-if (process.env.FAKE_SLOW) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.FAKE_SLOW));
 if (!id || mode === 'silent') process.exit(0);
 if (prompt.includes('a reviewer')) { idle('approve', id, prompt.includes('its plan') ? '--plan' : '--result'); process.exit(0); }
 idle('task', '--id', id, '--status', 'submitted');
@@ -73,6 +72,10 @@ test('launch starts each of claude, codex and agy with the brief, in the worktre
     assert.equal(call.by, started.by, 'with the identity idle gave it');
   }
   assert.match(run('launch', create('Nowhere', '--parent', root), '--harness', 'vim').err, /no harness "vim"/);
+  const lost = create('Lost', '--parent', root, '--goal', 'x', '--meta', JSON.stringify({ worktree: join(repo, 'gone') }));
+  assert.match(run('launch', lost, '--harness', 'claude').err, /could not start claude/);
+  const back = run('show', lost).json.task;
+  assert.deepEqual([back.status, back.metadata['idle:failures']], ['open', 1], 'a run that cannot start gives the task back at once, and counts');
 });
 
 test('tick frees a run that ended without handing back, retries it, and stops it after max_attempts', async () => {
@@ -111,6 +114,7 @@ test('the plan gate: medium needs another agent, high needs the maintainer, and 
   task('--id', part, '--status', 'open', '--by', 'bob');
   run('approve', root, '--plan', '--reject', '--note', 'too vague', '--by', 'critic');
   assert.match(task('--id', part, '--status', 'claimed', '--by', 'bob').err, /approves its plan first/, 'a rejection replaces the approval');
+  assert.deepEqual(run('tick').json.needs.filter((n) => n.id === root).map((n) => n.needs), ['planner'], 'and sends it to the planner, not to another reviewer');
   run('approve', root, '--plan', '--by', 'critic');
 
   task('--id', root, '--plan', 'Do it another way', '--by', 'lead');
@@ -126,6 +130,8 @@ test('the plan gate: medium needs another agent, high needs the maintainer, and 
   const click = await fetch(link, { method: 'POST', body: new URLSearchParams({ verdict: 'approve' }) });
   assert.match(await click.text(), /Approved/);
   assert.equal(task('--id', part, '--status', 'claimed', '--by', 'bob').json.status, 'claimed', 'one approval covers the work under it');
+  task('--id', root, '--plan', 'Yet another way', '--by', 'lead');
+  assert.match(task('--id', part, '--status', 'submitted', '--by', 'bob').err, /maintainer approves its plan/, 'a plan changed under a claim is approved again first');
   assert.equal((await fetch(link, { method: 'POST', body: new URLSearchParams({ verdict: 'approve' }) }).catch(() => ({ status: 0 }))).status !== 200, true, 'the link works once');
 });
 
@@ -143,7 +149,11 @@ test('the result gate: low and medium need another agent, high needs the maintai
     const t = leaf(risk, `${risk}-work`);
     assert.match(task('--id', t, '--status', 'done', '--by', 'someone').err, new RegExp(`${risk} risk: an agent other than the builder approves it`));
     assert.match(run('approve', t, '--result', '--by', 'builder').err, /builder built/);
+    assert.equal(run('approve', t, '--result', '--reject', '--note', 'no', '--by', 'reviewer').json.status, 'open');
+    task('--id', t, '--status', 'claimed', '--by', 'builder');
+    task('--id', t, '--status', 'submitted', '--by', 'builder');
     assert.equal(run('approve', t, '--result', '--by', 'reviewer').json.status, 'done', `${risk}: closed by the approval that completes the gate`);
+    assert.equal(run('show', t).json.task.metadata['idle:failures'], 0, 'and done starts the failures in a row over');
   }
   const high = leaf('high', 'high-work');
   assert.equal(run('approve', high, '--result', '--by', 'reviewer').json.status, 'verified', 'an agent review is not enough');
@@ -161,6 +171,17 @@ test('the result gate: low and medium need another agent, high needs the maintai
   task('--id', high, '--status', 'claimed', '--by', 'builder');
   task('--id', high, '--status', 'submitted', '--by', 'builder');
   assert.equal(run('show', high).json.task.metadata['idle:verdicts'], undefined);
+
+  // A high-risk parent: its part closes on an agent review; the parent waits for the maintainer, and
+  // reworking a part under an open link makes the link stale.
+  const parent = create('Deliverable', '--parent', root, '--goal', 'x', '--risk', 'high');
+  const part = create('Its part', '--parent', parent, '--goal', 'x', '--scope', 'part');
+  task('--id', part, '--status', 'claimed', '--by', 'builder');
+  task('--id', part, '--status', 'submitted', '--by', 'builder');
+  assert.equal(run('approve', part, '--result', '--by', 'reviewer').json.status, 'done', 'a part of high-risk work needs an agent review');
+  const stale = run('approve', parent, '--result', '--ask').json.link;
+  task('--id', part, '--status', 'open', '--verdict', 'one more case', '--by', 'maintainer');
+  assert.equal((await fetch(stale, { method: 'POST', body: new URLSearchParams({ verdict: 'approve' }) })).status, 409, 'a link about a result that changed is refused');
 });
 
 test('tick --launch runs rated work by its gates, one run at a time: plan review, build, result review', async () => {

@@ -33,6 +33,7 @@ const server = createServer(async (req, res) => {
     setTimeout(() => process.exit(0), 200);
   } catch (err) {
     reply(err instanceof Refused ? 409 : 500, `<p>${esc(err.message)}</p>`);
+    if (err instanceof Refused) setTimeout(() => process.exit(0), 200); // a dead link stays dead
   }
 });
 server.listen(0, '127.0.0.1', () => process.stdout.write(`${server.address().port}\n`));

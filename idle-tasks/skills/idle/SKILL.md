@@ -98,9 +98,9 @@ Never plan from memory of a conversation.
 ## With the workflow skills
 
 `/orchestrate`, `/build`, `/review` and `/design` work without a tracker. When they run on the record,
-the lead first finds or drops the root task for the work. They need `"review": true` (`idle doctor`
-shows it): without it, submitted work is `done` before anyone reviews it. Ask the maintainer to set it
-before dispatching. This is where their pieces live:
+the lead first finds or drops the root task for the work. Unrated work needs `"review": true` (`idle
+doctor` shows it): without it, submitted work is `done` before anyone reviews it. Rated work is always
+reviewed. This is where their pieces live:
 
 | The skill speaks of | In the record |
 |---|---|
@@ -187,7 +187,8 @@ the count over. It prints what needs whom: a worker, a plan review, a review, th
 
 `idle tick --launch` also starts one run, when none is going in the project and no checks are running:
 for rated work with a goal, a reviewer for a plan or a result first, else a builder. Unrated work is
-launched by hand. It never closes a parent: that is the lead's.
+launched by hand. What a reviewer sends back — a plan, or a parent's result — goes to the planner, not
+to another reviewer.
 
 ## Target
 

@@ -86,13 +86,16 @@ const keepSystem = (was, meta) => ({
   ...Object.fromEntries(Object.entries(was ?? {}).filter(([k]) => SYSTEM.includes(k))),
 });
 
+// Done: and the failures in a row start over.
+const close = async (s, taskId) => s.update(taskId, { status: 'done', metadata: { ...(await load(s, taskId)).metadata, [FAILURES]: 0 } });
+
 async function settle(s, taskId) {
   let task = await load(s, taskId);
   if (task.status === 'submitted' && checksFor(task.project).length === 0) {
     await verified(s, task, { ran: [] });
     task = await load(s, taskId);
   }
-  if (task.status === 'verified' && !config().review && !(await riskOf(s, task))) await s.update(taskId, { status: 'done' });
+  if (task.status === 'verified' && !config().review && !(await riskOf(s, task))) await close(s, taskId);
   return load(s, taskId);
 }
 
@@ -177,11 +180,14 @@ async function move(s, task, to, input, ctx) {
       if (live && !mine) refuse(`${task.id} is claimed by ${task.claimed_by}`);
       why('feedback', 'say why you are stopping');
       return s.update(task.id, { status: 'blocked', ...FREE });
-    case 'claimed → submitted':
+    case 'claimed → submitted': {
       if (!mine) refuse(`${task.id} is not claimed by ${ctx.by}`);
       // A lease that ran out is anyone's: whoever held it claims again before handing it in.
       if (!live) refuse(`${task.id}'s lease ran out — claim it again before submitting`);
+      const plan = await planNeeds(s, task); // a plan changed under the claim is approved again first
+      if (plan) refuse(plan.why);
       return s.update(task.id, { status: 'submitted', claim_expires: null, metadata: attempt(task) });
+    }
     case 'submitted → submitted': // checks never finished; run them again
       return s.update(task.id, { metadata: attempt(task) });
     case 'verified → done':
@@ -190,9 +196,9 @@ async function move(s, task, to, input, ctx) {
       const children = await s.children(task.id);
       if (from === 'open' && !children.length) refuse(`${task.id} has no children — it is finished by submitting it`);
       if (children.some((c) => !['done', 'archived'].includes(c.status))) refuse(`${task.id} still has unfinished children`);
-      const gate = await resultNeeds(s, task);
+      const gate = (await planNeeds(s, task)) ?? (await resultNeeds(s, task));
       if (gate) refuse(gate.why);
-      return s.update(task.id, { status: 'done' });
+      return close(s, task.id);
     }
     case 'verified → open':
       why('verdict', 'say why it is not done');
@@ -201,6 +207,7 @@ async function move(s, task, to, input, ctx) {
       return failed(s, task.id);
     case 'done → open':
       why('verdict', 'say why it is not done');
+      await rejudge(s, task.parent);
       await s.bump(task.id, 'reopens');
       return s.update(task.id, { status: 'open', ...FREE, metadata: unstamped(await load(s, task.id)) });
     default:
@@ -223,6 +230,7 @@ async function createTask(s, input, ctx) {
     if (similar.length) return { created: false, similar, hint: 'repeat with --confirm to create anyway' };
   }
   for (const needs of input.needs ?? []) await load(s, needs);
+  await rejudge(s, parent?.id);
   const taskId = id('T');
   await s.insertTask({ id: taskId, project: parent?.project ?? ctx.project, parent: parent?.id ?? null, root: parent?.root ?? taskId, title: input.title, status });
   return taskId;
@@ -483,6 +491,13 @@ async function judgeable(s, t) {
   if (!ok) refuse(`${t.id} is ${t.status}: its result is judged once it is ${kids.length ? 'open with every child done' : 'verified'}`);
 }
 
+// What changes under a parent changes its result: verdicts on it, and links asking about it, no longer hold.
+async function rejudge(s, parentId) {
+  for (const t of parentId ? await s.lineage(parentId) : []) {
+    if (t.metadata?.[VERDICTS]?.result || t.metadata?.[ASKING]?.stage === 'result') await s.update(t.id, { metadata: unjudged(t.metadata, 'result') });
+  }
+}
+
 // Record a verdict. A rejection sends the work back; a result approval that meets the gate closes it.
 async function decide(s, id, stage, d) {
   const task = await load(s, id);
@@ -496,7 +511,7 @@ async function decide(s, id, stage, d) {
   const why = `${d.human ? 'the maintainer' : d.by} sent the ${stage} back${d.note ? `: ${d.note}` : ''}`;
   if (d.verdict === 'reject' && (stage === 'plan' || t.status !== 'verified')) await note(s, t.id, 'feedback', why);
   else if (d.verdict === 'reject') { await note(s, t.id, 'verdict', why); await move(s, await load(s, t.id), 'open', { verdict: why }, d); }
-  else if (stage === 'result' && !(await resultNeeds(s, await load(s, t.id)))) await s.update(t.id, { status: 'done' });
+  else if (stage === 'result' && !(await resultNeeds(s, await load(s, t.id)))) await close(s, t.id);
   return { id: t.id, stage, verdict: d.verdict, status: (await load(s, t.id)).status };
 }
 
@@ -592,11 +607,13 @@ async function next(s, t, ready) {
   if (t.status === 'proposed') return 'planner';
   if (!['open', 'verified'].includes(t.status) || current(t)) return null;
   const plan = t.metadata?.[RELEVANCE] && await planNeeds(s, t);
-  if (plan?.owner.id === t.id) return plan.who === 'agent' ? 'review-plan' : 'ask-plan';
+  const sentBack = (stage) => t.metadata?.[VERDICTS]?.[stage]?.verdict === 'reject';
+  if (plan?.owner.id === t.id) return sentBack('plan') ? 'planner' : plan.who === 'agent' ? 'review-plan' : 'ask-plan';
   const kids = await s.children(t.id);
   if (t.status === 'verified' || (kids.length && kids.every((c) => ['done', 'archived'].includes(c.status)))) {
     const gate = await resultNeeds(s, t);
-    return gate ? (gate.who === 'agent' ? 'review-result' : 'ask-result') : t.status === 'verified' ? 'review' : 'planner';
+    if (!gate || sentBack('result')) return t.status === 'verified' ? 'review' : 'planner';
+    return gate.who === 'agent' ? 'review-result' : 'ask-result';
   }
   return ready.has(t.id) && !(await planNeeds(s, t)) ? 'build' : null;
 }
@@ -695,19 +712,29 @@ async function launch(input, ctx, { bounded = false } = {}) {
   const fill = { prompt: job.prompt, name: job.by, worktree: job.worktree, idle_home: home(), git_dir: git.status === 0 ? git.stdout.trim() : job.worktree, task: job.id };
   const argv = all[job.harness].map((a) => String(a).replace(/\{(\w+)\}/g, (m, k) => (Object.hasOwn(fill, k) ? fill[k] : m)));
   const fd = openSync(log, 'a');
-  const child = spawn(argv[0], argv.slice(1), {
-    cwd: job.worktree, detached: true, stdio: ['ignore', fd, fd],
-    env: { ...process.env, IDLE_BY: job.by, IDLE_PROJECT: ctx.project, IDLE_PROJECT_DIR: job.worktree },
+  const child = await new Promise((done) => {
+    const c = spawn(argv[0], argv.slice(1), {
+      cwd: job.worktree, detached: true, stdio: ['ignore', fd, fd],
+      env: { ...process.env, IDLE_BY: job.by, IDLE_PROJECT: ctx.project, IDLE_PROJECT_DIR: job.worktree },
+    });
+    c.once('spawn', () => done(c));
+    c.once('error', (err) => done({ error: `could not start ${job.harness}: ${err.code ?? err.message} (${argv[0]})` }));
   });
-  child.on('error', () => {}); // with no pid, tick frees the reservation once it expires
   closeSync(fd);
-  child.unref();
-  return withStore(async (s) => {
+  child.unref?.();
+  const result = await withStore(async (s) => {
     const task = await load(s, job.id);
     if (task.metadata?.[RUN]?.by !== job.by) return { launched: job.id, by: job.by, note: 'the task moved before the run was recorded', log };
-    await s.update(task.id, { metadata: { ...task.metadata, [RUN]: { ...task.metadata[RUN], pid: child.pid, log } } });
+    const { [RUN]: run, ...meta } = task.metadata;
+    if (child.error) { // nothing started: give the claim or the review back, and count it
+      await s.update(task.id, job.role === 'build' ? { status: 'open', claimed_by: null, claim_expires: null, metadata: meta } : { metadata: meta });
+      await failed(s, task.id, child.error);
+      return null;
+    }
+    await s.update(task.id, { metadata: { ...meta, [RUN]: { ...run, pid: child.pid, log } } });
     return { launched: job.id, role: job.role, by: job.by, harness: job.harness, pid: child.pid, worktree: job.worktree, log };
   });
+  return result ?? refuse(child.error);
 }
 
 const CHECK_TIMEOUT_MS = Number(process.env.IDLE_CHECK_TIMEOUT_MS) || 15 * 60_000;

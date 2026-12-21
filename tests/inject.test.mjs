@@ -85,18 +85,3 @@ test('review skill gets state, fresh check results, and the diff', () => {
   assert.match(context, /\+two/);
 });
 
-function twoWorktrees() {
-  const { root, id, since } = fixture({ checks: ['ls only-*'] });
-  const made2 = ['a', 'b'].map((name) => {
-    const dir = join(mkdtempSync(join(tmpdir(), 'pipeline-inject-wt-')), name);
-    made.push(resolve(dir, '..'));
-    git(root, 'worktree', 'add', '-q', '-b', name, dir, since);
-    writeFileSync(join(dir, `only-${name}`), '');
-    const child = idle(root, 'task', '--title', `Piece ${name} of the work`, '--parent', id, '--confirm', '--meta', JSON.stringify({ since, worktree: dir }));
-    idle(root, 'task', '--id', child.id, '--status', 'claimed', '--by', name);
-    homes.set(dir, homes.get(root));
-    return dir;
-  });
-  return { root, id, since, dirs: made2 };
-}
-
