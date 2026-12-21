@@ -136,6 +136,7 @@ test('the plan gate: medium needs another agent, high needs the maintainer, and 
   assert.equal(task('--id', part, '--status', 'submitted', '--by', 'bob').json.status, 'verified');
   task('--id', root, '--goal', 'Something else now', '--by', 'lead');
   assert.match(run('approve', part, '--result', '--by', 'critic').err, /maintainer approves its plan/, 'and so is a plan changed before its result is judged');
+  assert.ok(!run('tick').json.needs.some((n) => n.id === part), 'meanwhile no reviewer is sent to the work under it');
   assert.equal((await fetch(link, { method: 'POST', body: new URLSearchParams({ verdict: 'approve' }) }).catch(() => ({ status: 0 }))).status !== 200, true, 'the link works once');
 });
 
@@ -189,6 +190,8 @@ test('the result gate: low and medium need another agent, high needs the maintai
   task('--id', part, '--status', 'submitted', '--by', 'builder');
   run('approve', part, '--result', '--by', 'reviewer');
   assert.equal((await fetch(stale, { method: 'POST', body: new URLSearchParams({ verdict: 'approve' }) })).status, 409, 'a link about a result that changed is refused');
+  await fetch(run('approve', parent, '--result', '--ask').json.link, { method: 'POST', body: new URLSearchParams({ verdict: 'approve' }) });
+  assert.equal(run('show', parent).json.task.status, 'done');
   create('A late case', '--parent', part, '--goal', 'x');
   assert.deepEqual([part, parent].map((t) => run('show', t).json.task.status), ['open', 'open'], 'work added under finished work opens it again, up the tree');
 });

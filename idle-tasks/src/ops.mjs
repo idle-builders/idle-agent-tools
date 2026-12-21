@@ -609,16 +609,16 @@ async function next(s, t, ready) {
   if (t.status === 'blocked') return 'unblock';
   if (t.status === 'proposed') return 'planner';
   if (!['open', 'verified'].includes(t.status) || current(t)) return null;
-  const plan = t.metadata?.[RELEVANCE] && await planNeeds(s, t);
+  const plan = await planNeeds(s, t); // work under a plan waiting for approval waits with it
   const sentBack = (stage) => t.metadata?.[VERDICTS]?.[stage]?.verdict === 'reject';
-  if (plan?.owner.id === t.id) return sentBack('plan') ? 'planner' : plan.who === 'agent' ? 'review-plan' : 'ask-plan';
+  if (plan) return plan.owner.id !== t.id ? null : sentBack('plan') ? 'planner' : plan.who === 'agent' ? 'review-plan' : 'ask-plan';
   const kids = await s.children(t.id);
   if (t.status === 'verified' || (kids.length && kids.every((c) => ['done', 'archived'].includes(c.status)))) {
     const gate = await resultNeeds(s, t);
     if (!gate || sentBack('result')) return t.status === 'verified' ? 'review' : 'planner';
     return gate.who === 'agent' ? 'review-result' : 'ask-result';
   }
-  return ready.has(t.id) && !(await planNeeds(s, t)) ? 'build' : null;
+  return ready.has(t.id) ? 'build' : null;
 }
 const WHO = { build: 'worker', 'review-plan': 'plan review', 'review-result': 'review', review: 'review', 'ask-plan': 'maintainer', 'ask-result': 'maintainer', unblock: 'maintainer', planner: 'planner' };
 
