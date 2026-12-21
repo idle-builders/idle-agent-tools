@@ -3,7 +3,7 @@
 // The workflow skills know no tracker; this is how a lead learns there is one,
 // however its skill was started.
 //
-// Usage: session-start.mjs <claude|cursor|gemini|copilot|codex>
+// Usage: session-start.mjs <claude|cursor|codex>
 // @lore: Codex 0.142.5 — SessionStart hook stdout marked failed, any JSON shape; keep codex output empty
 
 import { readFileSync } from 'node:fs';
@@ -23,8 +23,6 @@ const TEXT = review ? MESSAGE : `${MESSAGE} Review is off on this machine, so un
 const shapes = {
   claude: { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: TEXT } },
   cursor: { additional_context: TEXT },
-  gemini: { hookSpecificOutput: { additionalContext: TEXT } },
-  copilot: { additionalContext: TEXT },
 };
 
 const shape = shapes[process.argv[2] ?? 'claude'];

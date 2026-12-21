@@ -39,13 +39,11 @@ Support levels differ by host:
 
 | Host | Skills | Hooks | Record of work | How |
 |---|---|---|---|---|
-| **APM** | yes | yes | add the MCP server yourself | `apm install` → harness dirs |
 | **Claude Code** | yes | yes | plugin (MCP + the `idle` CLI) | native plugin marketplace |
 | **Cursor** | yes | yes | plugin (MCP from npm) | native plugin / Team Marketplace, or `scripts/install-cursor.sh` |
 | **Codex** | yes | yes | plugin (MCP from npm) | plugin marketplace |
 | **Antigravity** | yes | no | plugin (MCP from npm) | `scripts/install-antigravity.sh` |
 | **opencode** | yes | yes | installer writes `opencode.json` | `scripts/install-opencode.sh` |
-| **Copilot / Gemini** | copy or APM | yes | add the MCP server yourself | hooks configs shipped; skills via APM or manual copy |
 
 Anywhere else, the record of work is one MCP server: `npx -y idle-agent-tasks mcp`.
 
@@ -67,15 +65,6 @@ then install both plugins as below. Skills keep their names; their prefix become
 - **Set `"review": true` in `~/.idle/config.json`.** The workflow relies on it.
 - Removed skills: refine, program-design, architecture, architecture-critique, write-code, write-tests, write-docs. `ship` is now `create-pr`. `retro` and `self-improve` are now one skill, `self-improve`, which improves the repository directly. The personas are gone.
 - Cursor and opencode: run the installer again. It removes the retired skills and personas it installed, and leaves your own.
-
-### APM
-
-```bash
-apm install ambrovia/idle-agent-tools/idle-tasks
-apm install ambrovia/idle-agent-tools/idle-skills
-```
-
-Each plugin folder is an APM package (`apm.yml`, `includes: auto`); APM deploys the skills and agents into the consumer's harness directories. The record's MCP server is not part of the APM contract — add `npx -y idle-agent-tasks mcp` to your harness yourself. Prefer this when the project already uses APM.
 
 ### Per repository
 
@@ -167,19 +156,6 @@ scripts/install-opencode.sh --global   # ~/.config/opencode
 | Skills | `.opencode/skills/` |
 | Session-start | managed block in `AGENTS.md` |
 | Record of work | `mcp.idle` in `opencode.json` (started from npm) |
-
-
-
-### Copilot / Gemini — hooks + skills copy
-
-Hook configs ship with the workflow plugin ([`idle-skills/.github/hooks/pipeline.json`](idle-skills/.github/hooks/pipeline.json), [`idle-skills/.gemini/settings.json`](idle-skills/.gemini/settings.json)). Skills are not a native plugin on these hosts — use APM, or copy `idle-skills/skills/` and `idle-tasks/skills/`:
-
-| Tool | Skills path |
-|---|---|
-| Copilot | `.github/skills/` or `.agents/skills/` |
-| Gemini / Antigravity | `.gemini/skills/` or `.agents/skills/` |
-
-`.agents/skills/` is the shared location APM targets for most harnesses. Claude Code still uses `.claude/skills/`.
 
 ## Configure
 

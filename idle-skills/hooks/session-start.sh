@@ -1,6 +1,6 @@
 #!/bin/bash
 # idle-skills session-start hook — surface how to work in this repo.
-# Usage: session-start.sh [claude|cursor|gemini|codex|copilot]   (default: claude)
+# Usage: session-start.sh [claude|cursor|codex]   (default: claude)
 # Each tool wants the injected context in a different output shape. Keep this
 # script dependency-free because session-start hooks must always emit valid JSON.
 # @lore: Codex 0.142.5 — SessionStart hook stdout marked failed, any JSON shape; keep codex output empty
@@ -10,8 +10,6 @@ MSG_JSON='idle-skills is active.\n\n- Large or non-trivial changes: run them thr
 
 case "$fmt" in
   cursor)  printf '{"additional_context":"%s"}\n' "$MSG_JSON" ;;
-  gemini)  printf '{"hookSpecificOutput":{"additionalContext":"%s"}}\n' "$MSG_JSON" ;;
   codex)   exit 0 ;;
-  copilot) printf '{"additionalContext":"%s"}\n' "$MSG_JSON" ;;
   *)       printf '{"priority":"IMPORTANT","message":"%s"}\n' "$MSG_JSON" ;;  # claude / default
 esac
