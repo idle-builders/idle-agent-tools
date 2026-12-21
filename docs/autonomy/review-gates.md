@@ -1,8 +1,8 @@
 # Proposal: review depth by risk and relevance, and a click to approve
 
-*v1, 21 December 2026, by claude/opus-5.5. To be debated with codex/gpt-6.3-astra and
-agy/gemini-4-neon-high until all three agree, then built and reviewed the same way as
-[proposal.md](proposal.md).*
+*v2, 21 December 2026. v1 by claude/opus-5.5; cross-examined in round 1 by codex/gpt-6.3-astra
+([gates1-astra.md](gates1-astra.md)) and agy/gemini-4-neon-high ([gates1-neon.md](gates1-neon.md)).
+Host research in [approve-hosts.md](approve-hosts.md).*
 
 ## The maintainer's words
 
@@ -29,69 +29,83 @@ On who rates:
 ## Goal
 
 How much a human is involved follows what is at stake, at both ends of the work: **relevance** decides
-who must review the **plan** before work starts, **risk** decides who must review the **result** before it
-is done. The record enforces it: work that skipped its gate is refused, with what is missing. A human
-review is a click in whichever app the maintainer is in. Routine work needs the maintainer less than
-today; consequential work cannot slip past them.
+who reviews the **plan** before work starts, **risk** decides who reviews the **result** before it is
+done. The record enforces it and pushes back with what is missing. A human review is one click on a
+link, which works in Claude desktop, Codex desktop, T3 Code and a terminal alike. Routine work needs the
+maintainer less than today; consequential work cannot slip past them.
 
-## Where idle stands (this branch)
+## What round 1 changed
 
-- One plan gate for everything: `tick --launch` needs `meta.approved` on the root, written by the lead in
-  prose. Nothing checks plans for work claimed by hand.
-- One result gate for everything: `review: true` holds verified work until someone closes it; launched
-  builders cannot close their own work; the automatic reviewer runs in another harness.
-- No way for a human to approve except telling an agent, who writes it down.
+- **No in-app form (MCP elicitation).** Both reviewers found it unreliable exactly where it matters: the
+  Claude desktop app answers `decline` without showing anything (anthropics/claude-code#89858, open;
+  #56243), Codex auto-accepts empty forms under `approval_policy = "never"` (openai/codex#45776), T3 Code
+  auto-accepts in Full access. A link to a one-shot local page is one mechanism for every host, needs no
+  change to the MCP server, and is clickable in all three apps.
+- **"Another agent", not "another harness"**, for medium — the maintainer's words. Another harness is
+  preferred when installed, never required.
+- **A human decides once, on the deliverable that was rated**, not on every leaf beneath it: a rating
+  binds the task it is set on; tasks under it inherit the agent gate of that level, not the human one.
+  And parents are gated too — `open → done` today closes with no gate at all.
+- **An approval covers what was shown**: a plan approval is bound to the goal and plan it saw, a result
+  approval to the checked commit; change either and it no longer counts.
+- **Low risk still has a reviewer**, also with review off; rated work no longer waits on `review: true`.
+- **No reason memories** per rating (they would crowd every brief); the reason goes in the plan.
 
 ## Changes
 
-### 1. The rating — *one field each, on the task*
-`meta.relevance` and `meta.risk`, each `low | medium | high`, set by the lead in the interview, each
-with a one-line reason recorded as a decision. A task's effective rating is the highest on its lineage:
-a child may raise its own, never lower what is above it. Unrated work behaves exactly as today.
+### 1. The rating — *two validated flags*
+`idle task --id <id> --relevance low|medium|high --risk low|medium|high`, stored system-owned (an
+ordinary `--meta` write cannot wipe them), anything else refused. Set by the lead in the interview, on
+the root and wherever a part is more consequential than its root. Unrated work behaves exactly as today.
 
-### 2. The gates — *enforced in `move`, and in `launch`/`tick`*
+### 2. The gates — *one calculation, used by claim, close, settle, launch and tick*
 
-| | Plan gate (before a task under the root is claimed or launched) | Result gate (before `verified → done`) |
+| | Plan gate — before a task is claimed or launched | Result gate — before it is done |
 |---|---|---|
-| **low** | none | a reviewer who is not the builder (a subagent is fine) |
-| **medium** | the plan approved by an agent other than the lead | the result approved by an agent from another harness than the builder |
-| **high** | the plan approved by the maintainer | the result approved by the maintainer, having tried it |
+| **low** | none | reviewed by an agent other than the builder (a subagent is fine) |
+| **medium** | the plan approved by an agent other than the one who wrote it | approved by an agent other than the builder, from another harness when one is installed |
+| **high** | the plan approved by the maintainer | an agent review, then the maintainer's approval after trying it |
 
-Refused with what is missing, e.g. *"T-x is high risk: the maintainer has to approve the result —
-`idle approve T-x --result` asks them"*. With review off, the result gate still holds for medium and high.
-Low relevance replaces today's `meta.approved` requirement for `tick --launch`: low-relevance work runs
-unattended without asking.
+- **Which rating applies.** The plan gate uses the nearest relevance on the task's lineage; the approval
+  of a plan covers every task under it. The result gate uses the task's own risk if set; a task that only
+  inherits `high` gets the medium gate, and the human decides on the rated task itself — including a
+  parent's `open → done`.
+- **Pushback.** A claim, launch or close that misses its gate is refused with what is missing, e.g.
+  *"T-x is high risk: the maintainer approves the result — `idle approve T-x --result --ask` gives them
+  a link"*. A close that only lacks the human approval leaves the task `verified`.
+- **tick** launches reviewers only while an agent review is missing; when only the maintainer's decision
+  remains it reports `needs: maintainer` and strikes nothing. Low relevance replaces `meta.approved`
+  for `tick --launch`; unrated roots keep needing it (or a human plan approval).
 
-### 3. `approve` — *the fifth operation, MCP and CLI*
-`approve <id> --plan | --result`, with `--note`. From an agent it records an agent approval (`by`, and
-its harness when launched). With `--ask` it asks the maintainer instead:
+### 3. `idle approve` — *one operation, CLI and MCP*
+`approve <id> --plan | --result [--note …]` records an agent's approval (who, and its harness when
+launched); refused for the plan's author on `--plan` and the builder on `--result`. `--reject` with a note
+sends a result back to open, or marks a plan rejected.
 
-1. **A click in the app** — over MCP, the server sends a form elicitation with an empty schema: the host
-   shows the message with Approve / Decline. Accept records a human approval (`via: app`), decline
-   sends the work back with "the maintainer declined" and their note.
-2. **A click in the browser** — when the host cannot show it (no elicitation capability, a cancel, a
-   headless run, the CLI), idle starts a one-shot page on localhost with a one-time token and returns its
-   link; the maintainer clicks Approve or Reject there, with an optional comment. The page shows what
-   they are approving: for a plan, the goal, plan and their own interview words; for a result, *how it is
-   used*, what to try, what changed, the checks and the agent review.
+With `--ask` it asks the maintainer: idle starts a one-shot page on `127.0.0.1` with a random token,
+detached from the call, and returns its link at once. The page shows what is being decided — for a plan:
+the goal, the plan and the maintainer's interview words; for a result: how it is used, the steps to try
+it that the lead wrote (`--note`), what changed, the checks and the agent review — with **Approve** and
+**Reject** and a comment box. A click records `{ stage, by: maintainer, human: true, via: page, note }`;
+the page then closes and the process exits (also after a day unanswered). Localhost only: a session on
+another machine prints a link the maintainer's browser cannot reach — a stated limit.
 
-Approvals live in `meta['idle:approvals']` (system-owned): `{ stage, by, human, via, at, note }`. A
-later commit after a result approval invalidates it, like the checks.
+Approvals live in `meta['idle:approvals']`, bound to the plan or commit they saw.
 
 ### 4. The skills — *text*
-`/orchestrate`: rate relevance and risk in the interview, with the reasons, and follow the gates — for
-high risk, prepare the cross-examination (how to try it, what to look for) and `approve --ask`. `/review`
-unchanged. The idle skill documents the table.
+`/orchestrate`: rate relevance and risk in the interview, reason in the plan; ask the maintainer to
+approve the plan only when relevance is high (low and medium proceed, medium after an agent's plan
+review); for high risk, write the cross-examination (how to try it, what to look for) and
+`approve --result --ask`. The launched reviewer's prompt and `/review`: on rated work, give the verdict
+with `approve --result` (or `--reject`) rather than closing. The idle skill: the table, and that the
+record now checks reviews on rated work.
+
+## Build first
+
+Gate calculation with table-driven tests (nine combinations, claim/launch/tick/close/settle, review on
+and off, parents) → `approve` and the page (GET shows, POST decides, a second POST and an expired token
+are refused) → skills → a real click in each of the three apps.
 
 ## Not proposed
 
-Anti-gaming: the lead rates and the maintainer can re-rate; self-approval is reverted, not prevented
-(the maintainer's call). No dashboard; the page is one-shot.
-
-## Questions for the cross-examiners
-
-1. Is this the smallest design that delivers the table? What would you cut?
-2. Is elicitation + a one-shot localhost page the right pair for Claude desktop, Codex desktop and T3
-   Code? Check the hosts yourself.
-3. Where would the gates block autonomy for no gain, or let consequential work through?
-4. For each change, what deterministic test shows it working?
+MCP elicitation; anti-gaming (the maintainer reverts self-approval); a dashboard.
