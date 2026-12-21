@@ -275,3 +275,35 @@ test('a full log never stops tick, and a harness switched off is never picked', 
   await until(() => run('show', work).json.task.status === 'verified');
   assert.equal(run('launch', work).json.harness, 'claude', 'codex and agy are off: the review stays where it can run');
 });
+
+test('what the breaker stops is not checked again; launched work whose checks dirty the checkout goes back', async () => {
+  const { env, repo, run, task, create, until } = sandbox((project) => ({ max_attempts: 1, checks: { [project]: ['echo ran >> ../runs.txt', 'touch dirt.txt'] } }));
+  const root = create('Stops and dirt', '--meta', JSON.stringify({ worktree: repo }));
+  const stuck = create('Stuck at the limit', '--parent', root);
+  task('--id', stuck, '--status', 'claimed', '--by', 'alice');
+  spawnSync(process.execPath, ['--input-type=module', '-e', `
+    const { withStore } = await import(${JSON.stringify(resolve(bin, '../../src/store.mjs'))});
+    await withStore(async (s) => s.update(${JSON.stringify(stuck)}, { status: 'submitted', claim_expires: null,
+      metadata: { ...(await s.tasks([${JSON.stringify(stuck)}]))[0].metadata, 'idle:attempt': 'A-dead', 'idle:attempt_at': new Date(0).toISOString() } }));
+  `], { env, encoding: 'utf8' });
+  const ticked = run('tick').json;
+  assert.deepEqual(ticked.stopped, [stuck]);
+  assert.deepEqual(ticked.retried, [], 'stopped, so its checks are not run again');
+  assert.throws(() => readFileSync(join(env.IDLE_HOME, 'runs.txt')), 'nothing ran');
+
+  const dirty = create('Checks leave dirt', '--parent', root, '--goal', 'x');
+  run('launch', dirty, '--harness', 'claude');
+  const back = await until(() => { const t = run('show', dirty).json.task; return t.status === 'open' && t; });
+  assert.match(back.verdict, /checkout that changed under them/, 'clean when the checks started is not enough');
+});
+
+test('a worktree does not move under a run working in it', async () => {
+  const { env, repo, run, task, create, until } = sandbox();
+  env.FAKE_MODE = 'silent'; env.FAKE_SLOW = '3000';
+  const root = create('Moving worktrees', '--meta', JSON.stringify({ worktree: repo }));
+  const work = create('Running', '--parent', root, '--goal', 'x');
+  run('launch', work, '--harness', 'claude');
+  assert.match(task('--id', root, '--meta', JSON.stringify({ worktree: join(env.IDLE_HOME, 'elsewhere') })).err, /has a run working in the current worktree/);
+  await until(() => run('tick').json.freed.includes(work));
+  assert.equal(task('--id', root, '--meta', JSON.stringify({ worktree: join(env.IDLE_HOME, 'elsewhere') })).code, 0, 'and moves once it is done');
+});

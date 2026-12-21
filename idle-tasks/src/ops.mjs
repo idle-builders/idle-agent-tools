@@ -75,8 +75,10 @@ async function sameCommit(s, task) {
 
 // Launched work is verified only as committed work: the commit its checks ran on is the one it closes at.
 async function verified(s, task, checked) {
-  if (task.metadata?.[RUN]?.id && (checked.commits || checked.commit?.endsWith('+dirty'))) {
-    await note(s, task.id, 'verdict', `the checks ran on ${checked.commits ? 'a commit that moved under them' : 'uncommitted work'} — commit it, then submit again`);
+  const after = task.metadata?.[RUN]?.id && checked.in ? commitAt(checked.in) : checked.commit;
+  if (task.metadata?.[RUN]?.id && (checked.commits || checked.commit?.endsWith('+dirty') || after !== checked.commit)) {
+    const why = checked.commits || after !== checked.commit ? 'a checkout that changed under them' : 'uncommitted work';
+    await note(s, task.id, 'verdict', `the checks ran on ${why} — commit it, then submit again`);
     await s.bump(task.id, 'check_failures');
     return s.update(task.id, { status: 'open', claimed_by: null, claim_expires: null, metadata: unstamped(await load(s, task.id)) });
   }
@@ -285,7 +287,15 @@ export const OPS = [
       const fields = {};
       for (const [flag, column] of Object.entries(FIELDS)) if (input[flag] !== undefined) fields[column] = input[flag];
       capped(fields);
-      if ('metadata' in fields) fields.metadata = keepSystem((await load(s, taskId)).metadata, fields.metadata);
+      if ('metadata' in fields) {
+        const was = await load(s, taskId);
+        // A worktree does not move under a run working in it.
+        if (input.id && fields.metadata?.worktree !== was.metadata?.worktree) {
+          const busy = (await s.treeRows(was.root)).find((t) => building(t) || reviewing(t));
+          if (busy) refuse(`${busy.id} has a run working in the current worktree — change it when the run is done`);
+        }
+        fields.metadata = keepSystem(was.metadata, fields.metadata);
+      }
       if (input.id) for (const needed of input.needs ?? []) await load(s, needed);
       if (input.id && fields.scope) {
         // Widening a live claim is claiming more: the same check.
@@ -532,7 +542,8 @@ async function tick(input, ctx) {
     }
     await breaker(s, ctx, report);
   });
-  for (const t of retry) report.retried.push({ id: t.id, status: (await verify(t)).status });
+  // What the breaker just stopped is not run again.
+  for (const t of retry.filter((r) => !report.stopped.includes(r.id))) report.retried.push({ id: t.id, status: (await verify(t)).status });
   await withStore(async (s) => {
     // A retry that failed at the limit stops here, before anything is launched for it.
     if (retry.length) await breaker(s, ctx, report);
@@ -594,7 +605,12 @@ async function launch(input, ctx, { bounded = false } = {}) {
     const by = `${role === 'review' ? 'reviewer' : 'builder'}-${runId.slice(2)}/${harness}`;
     const worktree = resolve((await worktreeOf(s, task)) ?? workdir());
     if (bounded) {
-      // Inside the reservation's own transaction, so two ticks at once cannot both pass it.
+      // Inside the reservation's own transaction, so two ticks at once cannot both pass it, and what
+      // made the task eligible still holds when it starts.
+      const root = await load(s, task.root);
+      if (!root.metadata?.approved) refuse(`${root.id} is not approved by the maintainer`);
+      if (!task.goal.trim()) refuse(`${task.id} has no goal`);
+      if (allowance(task) <= 0) refuse(`${task.id} has no attempts left`);
       const running = (await s.projectTasks(task.project)).filter((t) => building(t) || reviewing(t));
       if (running.length >= limits().concurrency) throw Object.assign(new Refused(`max_concurrency: ${running.length} runs are going`), { full: true });
       for (const t of running) if (resolve((await worktreeOf(s, t)) ?? workdir()) === worktree) refuse(`${t.id} already has a run in ${worktree}`);
