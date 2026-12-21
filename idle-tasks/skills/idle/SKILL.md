@@ -7,8 +7,8 @@ user-invocable: true
 
 # Idle
 
-The record of work. Agents do not talk to each other; they read and write this. What is not written
-here does not exist for the next session.
+The record of work. Agents coordinate through it, not through each other: what is not written here
+does not exist for the next session.
 
 ## What is in it
 
@@ -86,7 +86,7 @@ name can renew and submit each other's claims.
 
 | You are | You may |
 |---|---|
-| anyone | drop a task; close a `verified` task (`done`) once a reviewer said done — even whoever did the work. The record does not check that a review happened |
+| anyone | drop a task; close a `verified` task (`done`) once a reviewer said done — even whoever did the work. On unrated work the record does not check that a review happened; rated work closes only through its gate |
 | doing a task | claim it; extend the lease; record memories (`decision`, `assumption`); append feedback; create `proposed` children when it is bigger than it looked; then exactly one of: submit, block with feedback, or release |
 | reviewing | judge `verified` work you did not do: `approve --result`, or `approve --result --reject --note` with the blocking findings (on unrated work, moving it to `done` or back to `open` does the same) — never leave it where it was: what needs it waits for `done` |
 | planning a tree | create and edit tasks; accept a proposal (`open`) or decline it (`archived`); unblock; mark a parent `done`; record `retro` memories; supersede memories; archive |
@@ -146,12 +146,13 @@ Propose each step, show what you would write, and write only what the maintainer
 The lead starts its own workers; the record never does. A worker needs nothing but its brief and its
 name: a subagent in your own harness, or an agent in another one, started from the shell in the task's
 worktree, in the background — every harness runs headless from its CLI, and they all read and write
-this record. Tell it which skill to load, then give it the brief:
+this record. Tell it which skill to load, then give it the brief. `env -u` hides your own session id
+from it, so the record learns its own:
 
 ```bash
-IDLE_BY=reviewer-1/codex codex exec -s workspace-write --add-dir ~/.idle --add-dir "$(git rev-parse --path-format=absolute --git-common-dir)" -C <worktree> "Load /review … $(idle show <id> --brief)"
-IDLE_BY=reviewer-1/claude claude -p --permission-mode auto --permission-prompts none "Load /review … $(idle show <id> --brief)"
-IDLE_BY=reviewer-1/agy agy --mode auto --settings '{"permissions":{"allow":["mcp(idle-tasks_idle/*)"]}}' -p "Load /review … $(idle show <id> --brief)"
+env -u CLAUDE_CODE_SESSION_ID -u CODEX_THREAD_ID -u ANTIGRAVITY_CONVERSATION_ID IDLE_BY=reviewer-1/codex codex exec -s workspace-write --add-dir ~/.idle --add-dir "$(git rev-parse --path-format=absolute --git-common-dir)" -C <worktree> "Load /review … $(idle show <id> --brief)"
+env -u CLAUDE_CODE_SESSION_ID -u CODEX_THREAD_ID -u ANTIGRAVITY_CONVERSATION_ID IDLE_BY=reviewer-1/claude claude -p --permission-mode auto --permission-prompts none "Load /review … $(idle show <id> --brief)"
+env -u CLAUDE_CODE_SESSION_ID -u CODEX_THREAD_ID -u ANTIGRAVITY_CONVERSATION_ID IDLE_BY=reviewer-1/agy agy --mode auto --settings '{"permissions":{"allow":["mcp(idle-tasks_idle/*)"]}}' -p "Load /review … $(idle show <id> --brief)"
 ```
 
 Headless, nobody answers a permission prompt: these flags let each run, commit from a worktree, and
@@ -161,16 +162,19 @@ What the agent does shows in the record; if it stops without handing back, its c
 
 **Claim with your `session`** — where you run, as `<harness>:<id>`: `claude:$CLAUDE_CODE_SESSION_ID`,
 `codex:$CODEX_THREAD_ID`, `agy:$ANTIGRAVITY_CONVERSATION_ID`. The `idle` command fills it in when only
-one of those is set; over MCP, or when another harness started you (you then see its id too), say it.
-A subagent shares its lead's session. `show --state` lists it on the claim, and it stays after the
-agent leaves. To ask that agent something — why it stopped, what it found — resume its session headless;
-it answers with everything it saw:
+one of those is set; over MCP, or when another harness started you and kept its id, say it. A subagent
+shares its lead's session. `show --state` lists it on the claim, and it stays after the agent leaves.
+To ask that agent something — why it stopped, what it found — resume its session headless, once it has
+stopped; it answers with everything it saw:
 
 ```bash
 claude -p -r <id> "…"
 codex exec resume <id> "…"
 agy --conversation <id> -p "…"
 ```
+
+Resume to ask, never to continue: write what it tells you into the record, then start a fresh worker
+from the brief. A session that stopped carries whatever stopped it.
 
 ## Review depth
 

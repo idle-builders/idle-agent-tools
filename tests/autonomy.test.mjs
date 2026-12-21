@@ -61,7 +61,9 @@ test('tick hands back a claim its agent left, says where it ran, counts it, and 
   const stopped = run('show', work).json.task;
   assert.equal(stopped.status, 'blocked', 'what keeps failing waits for the maintainer');
   assert.match(stopped.feedback, /stopped after 2 failures in a row/);
-  assert.match(run('show', root, '--state').out, /## Attempts[\s\S]*2 failures in a row/, 'and the state shows why');
+  const state = run('show', root, '--state').out;
+  assert.match(state, /## Attempts[\s\S]*2 failures in a row/, 'and the state shows why');
+  assert.match(state, new RegExp(`${work} blocked: \\*\\*Left behind\\*\\* — .*stopped after 2 failures in a row.* \\(last session codex:t-2\\)`), 'and where it last ran');
 
   task('--id', work, '--status', 'open', '--by', 'maintainer');
   run('tick');

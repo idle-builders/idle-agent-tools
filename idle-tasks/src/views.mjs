@@ -85,7 +85,7 @@ export async function state(s, root) {
 
   const attention = [
     ...rows.filter((t) => t.status === 'proposed').map((t) => `${t.id} proposed: **${t.title}** — accept (open) or decline (archived)`),
-    ...rows.filter((t) => t.status === 'blocked').map((t) => `${t.id} blocked: **${t.title}**`),
+    ...rows.filter((t) => t.status === 'blocked').map((t) => `${t.id} blocked: **${t.title}** — ${firstLine(t.feedback.trim().split('\n').pop())}${t.metadata?.['idle:session'] ? ` (last session ${t.metadata['idle:session']})` : ''}`),
     ...rows.filter((t) => t.status === 'open' && t.verdict).map((t) => `${t.id} came back: **${t.title}** — ${firstLine(t.verdict.trim().split('\n').pop())}`),
     ...rows.filter((t) => t.status === 'submitted').map((t) => {
       const why = /checks could not run — (.*)$/.exec(t.verdict.trim().split('\n').filter((l) => l.includes('could not run')).pop() ?? '')?.[1];

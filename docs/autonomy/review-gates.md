@@ -39,15 +39,15 @@ maintainer less than today; consequential work cannot slip past them.
 - **No in-app form (MCP elicitation).** Both reviewers found it unreliable exactly where it matters: the
   Claude desktop app answers `decline` without showing anything (anthropics/claude-code#89858, open;
   #56243), Codex auto-accepts empty forms under `approval_policy = "never"` (openai/codex#45776), T3 Code
-  auto-accepts in Full access. A link to a one-shot local page is one mechanism for every host, needs no
-  change to the MCP server, and is clickable in all three apps.
+  auto-accepts in Full access. (A link to a one-shot local page replaced it; since, a card in the chat —
+  an MCP App, section 3 — replaced the page.)
 - **"Another agent", not "another harness"**, for medium — the maintainer's words. Another harness is
   preferred when installed, never required.
 - **A human decides once, on the deliverable that was rated**, not on every leaf beneath it: a rating
   binds the task it is set on; tasks under it inherit the agent gate of that level, not the human one.
   And parents are gated too — `open → done` today closes with no gate at all.
-- **An approval covers what was shown**: a plan approval is bound to the goal and plan it saw, a result
-  approval to the checked commit; change either and it no longer counts.
+- **An approval covers what was shown**: a plan approval holds for the goal and plan it saw, a result
+  approval for the submission it judged; a new goal, plan or submission asks again.
 - **Low risk still has a reviewer**, also with review off; rated work no longer waits on `review: true`.
 - **No reason memories** per rating (they would crowd every brief); the reason goes in the plan.
 
@@ -64,15 +64,14 @@ the root and wherever a part is more consequential than its root. Unrated work b
 |---|---|---|
 | **low** | none | reviewed by an agent other than the builder (a subagent is fine) |
 | **medium** | the plan approved by an agent other than the one who wrote it | approved by an agent other than the builder (another harness when there is one) |
-| **high** | the plan approved by the maintainer | an agent review, then the maintainer's approval after trying it |
+| **high** | the plan approved by the maintainer | the maintainer's approval, having tried it |
 
 - **Which rating applies.** The plan gate uses the nearest relevance on the task's lineage; the approval
   of a plan covers every task under it. The result gate uses the task's own risk if set; a task that only
   inherits `high` gets the medium gate, and the human decides on the rated task itself — including a
   parent's `open → done`.
 - **Pushback.** A claim or close that misses its gate is refused with what is missing, e.g.
-  *"T-x is high risk: the maintainer approves the result — `idle approve T-x --result --ask` gives them
-  a link"*. A close that only lacks human approval leaves a leaf `verified` or a parent `open`.
+  *"T-x is high risk: the maintainer approves it, having tried it — idle approve T-x --result --ask"*. A close that only lacks human approval leaves a leaf `verified` or a parent `open`.
 - Rated work is reviewed with `review` off; unrated work still needs `review: true`.
 - **Finishing.** When the last required result approval arrives, idle closes the work if its existing
   conditions hold: a `verified` task, or an `open` parent whose children are all done.
@@ -88,10 +87,9 @@ for a result: how it is used and the steps to try it that the lead wrote (`--not
 ["app"]`), with the question's one-time token, and records `{ stage, by: maintainer, human: true, note }`.
 A host that does not render MCP Apps shows the tool's text only — a stated limit.
 
-Approvals live in `meta['idle:approvals']`, bound to what they saw: a plan approval to the goal and
-plan text; a leaf's result approval to its submission attempt and checked commit (gone when it is
-reopened or sent back); a parent's to its worktree's `HEAD` at the time. Checked again when approving
-and when closing.
+The current verdict on each stage lives in `meta['idle:verdicts']`. A new goal or plan drops the plan
+verdict; a new submission, a reopening, or work changing under a parent drops the result verdict. A
+verdict is not bound to a commit: what is checked is the submission the checks stamped.
 
 ### 4. The skills — *text*
 `/orchestrate`: rate relevance and risk in the interview, reason in the plan; ask the maintainer to

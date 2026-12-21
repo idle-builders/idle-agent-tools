@@ -56,7 +56,10 @@ function show(result) {
     try {
       const r = await request('tools/call', { name: 'verdict', arguments: { id: c.id, token: c.token, verdict, note: note.value } });
       if (r?.isError) throw new Error(said(r).replace(/^refused: /, ''));
-      root.replaceChildren(parts[0], parts[1], el('p', done(parse(said(r)) ?? {})));
+      const line = done(parse(said(r)) ?? {});
+      root.replaceChildren(parts[0], parts[1], el('p', line));
+      // Tell the agent in the chat, so it carries on without being asked; a host may refuse.
+      request('ui/message', { role: 'user', content: { type: 'text', text: `${line}${note.value.trim() ? ` — ${note.value.trim()}` : ''} Carry on.` } }).catch(() => {});
     } catch (err) {
       answer.textContent = err.message; yes.disabled = no.disabled = false;
     }
