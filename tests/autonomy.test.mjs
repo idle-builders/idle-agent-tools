@@ -1,5 +1,5 @@
 // Work that runs without a human starting each session: leases that hold, idle tick, idle launch.
-// Through the CLI, against local PGlite (or Postgres / Linear like tasks.test.mjs). The harnesses are
+// Through the CLI, against local PGlite (or Postgres like tasks.test.mjs). The harnesses are
 // stand-ins on PATH named claude, codex and agy that take their prompt from the argv idle builds.
 
 import assert from 'node:assert/strict';
@@ -32,8 +32,6 @@ function sandbox(config = () => ({})) {
   homes.push(env.IDLE_HOME);
   delete env.IDLE_DATABASE_URL; delete env.IDLE_BY;
   if (process.env.IDLE_TEST_DATABASE_URL) env.IDLE_DATABASE_URL = process.env.IDLE_TEST_DATABASE_URL;
-  const linear = process.env.IDLE_TEST_BACKEND === 'linear' ? { backend: 'linear', linear: { team: 'ENG' } } : {};
-  if (linear.backend) env.IDLE_LINEAR_FAKE = join(env.IDLE_HOME, 'linear.json');
   // A git worktree for the work, and the stand-in harnesses first on PATH.
   const repo = join(env.IDLE_HOME, 'repo');
   mkdirSync(repo);
@@ -43,7 +41,7 @@ function sandbox(config = () => ({})) {
   mkdirSync(fakes);
   for (const name of ['claude', 'codex', 'agy']) { writeFileSync(join(fakes, name), FAKE); chmodSync(join(fakes, name), 0o755); }
   Object.assign(env, { PATH: `${fakes}:${env.PATH}`, IDLE_BIN: bin, FAKE_SEEN: join(env.IDLE_HOME, 'seen.jsonl') });
-  writeFileSync(join(env.IDLE_HOME, 'config.json'), JSON.stringify({ ...linear, ...config(env.IDLE_PROJECT) }));
+  writeFileSync(join(env.IDLE_HOME, 'config.json'), JSON.stringify(config(env.IDLE_PROJECT)));
   const run = (...args) => {
     const r = spawnSync(process.execPath, [bin, ...args], { env, encoding: 'utf8' });
     let json; try { json = JSON.parse(r.stdout); } catch { /* text */ }
