@@ -64,7 +64,6 @@ const verified = (s, task, checked) => s.update(task.id, { status: 'verified', m
 // Written by the system alone: what the checks ran, which submission is being checked, and the counters.
 const STAMP = 'idle:checked';
 const ATTEMPT = 'idle:attempt';
-const SINCE = 'idle:attempt_at'; // when the current check attempt started: tick retries it once it is overdue
 const FAILURES = 'idle:failures'; // failures in a row; at max_attempts the task waits for the maintainer
 const RELEVANCE = 'idle:relevance'; // low | medium | high: who reviews the plan
 const RISK = 'idle:risk'; // low | medium | high: who reviews the result
@@ -72,14 +71,14 @@ const PLAN_BY = 'idle:plan_by'; // who last wrote the goal or plan
 const VERDICTS = 'idle:verdicts'; // the current verdict on the plan and on the result
 const ASKING = 'idle:asking'; // the maintainer's open question: { token, stage, by, note }
 const SESSION = 'idle:session'; // where the last claimer runs, `<harness>:<id>`: kept after it leaves, to resume it
-const SYSTEM = [STAMP, ATTEMPT, SINCE, SESSION, FAILURES, RELEVANCE, RISK, PLAN_BY, VERDICTS, ASKING, 'check_failures', 'review_bounces', 'reopens'];
+const SYSTEM = [STAMP, ATTEMPT, SESSION, FAILURES, RELEVANCE, RISK, PLAN_BY, VERDICTS, ASKING, 'check_failures', 'review_bounces', 'reopens'];
 // A verdict, and an open link, hold only for what was judged: a new plan or a new result drops them.
 function unjudged(meta, stage) {
   const { [VERDICTS]: { [stage]: _, ...kept } = {}, [ASKING]: asking, ...rest } = meta ?? {};
   return { ...rest, ...(Object.keys(kept).length ? { [VERDICTS]: kept } : {}), ...(asking && asking.stage !== stage ? { [ASKING]: asking } : {}) };
 }
 const unstamped = (task) => unjudged(Object.fromEntries(Object.entries(task.metadata ?? {}).filter(([k]) => k !== STAMP)), 'result');
-const attempt = (task) => ({ ...unjudged(task.metadata, 'result'), [ATTEMPT]: id('A'), [SINCE]: new Date().toISOString() });
+const attempt = (task) => ({ ...unjudged(task.metadata, 'result'), [ATTEMPT]: id('A') });
 const keepSystem = (was, meta) => ({
   ...Object.fromEntries(Object.entries(meta ?? {}).filter(([k]) => !SYSTEM.includes(k))),
   ...Object.fromEntries(Object.entries(was ?? {}).filter(([k]) => SYSTEM.includes(k))),
@@ -425,14 +424,13 @@ export const OPS = [
   },
   {
     name: 'approve', standalone: true, args: ['id'],
-    summary: 'Give a verdict on a plan (--plan) or a result (--result): approve it, or --reject it with a --note. On rated work this is how a review is recorded, and a result approval that completes the gate closes the work. --ask asks the maintainer instead: over MCP the chat shows them a card with what they are deciding, and Approve and Reject. Where the chat shows no card, ask them in plain words and record their reply with --said.',
+    summary: 'Give a verdict on a plan (--plan) or a result (--result): approve it, or --reject it with a --note. On rated work this is how a review is recorded, and a result approval that completes the gate closes the work. --ask asks the maintainer instead: over MCP the chat shows them a card with what they are deciding, and Approve and Reject. Where the chat shows no card, ask them and record their verdict --by maintainer.',
     flags: {
       plan: { type: 'bool', desc: 'the plan of the nearest rated task above (or this one)' },
       result: { type: 'bool', desc: 'the result: a verified task, or a parent with every child done' },
       reject: { type: 'bool', desc: 'send it back; say why in --note' },
       note: { type: 'string', desc: 'why; with --ask, what the maintainer should try and look for' },
       ask: { type: 'bool', desc: 'ask the maintainer: a card in the chat, when called over MCP' },
-      said: { type: 'string', desc: "the maintainer's reply to the question --ask opened, word for word, when they answered in the chat instead of on the card; with --reject when they sent it back" },
     },
     run: (input, ctx) => approve(input, ctx),
   },
@@ -445,11 +443,6 @@ export const OPS = [
       note: { type: 'string', desc: 'what the maintainer wrote' },
     },
     run: (s, input) => clicked(s, input.id, input.token, input.verdict, input.note?.trim() || undefined),
-  },
-  {
-    name: 'tick', cliOnly: true, standalone: true,
-    summary: 'Notice what stopped agents left behind: hand back claims whose lease ran out, re-run checks that never finished, and stop a task that keeps failing for the maintainer. Safe to run on a schedule, and twice at once.',
-    run: (input, ctx) => tick(input, ctx),
   },
 ];
 
@@ -516,7 +509,7 @@ async function decide(s, id, stage, d) {
   if (stage === 'result') await judgeable(s, t);
   if (!d.human && d.by === (stage === 'plan' ? t.metadata?.[PLAN_BY] : t.claimed_by)) refuse(`${d.by} ${stage === 'plan' ? 'wrote the plan of' : 'built'} ${t.id}; another agent judges it`);
   const meta = unjudged(t.metadata, stage);
-  meta[VERDICTS] = { ...meta[VERDICTS], [stage]: { verdict: d.verdict, by: d.by, human: !!d.human, ...(d.relayed ? { relayed: d.relayed } : {}), ...(d.note ? { note: d.note.slice(0, CAPS.entry) } : {}), at: new Date().toISOString() } };
+  meta[VERDICTS] = { ...meta[VERDICTS], [stage]: { verdict: d.verdict, by: d.by, human: !!d.human, ...(d.note ? { note: d.note.slice(0, CAPS.entry) } : {}), at: new Date().toISOString() } };
   await s.update(t.id, { metadata: meta });
   const why = `${d.human ? 'the maintainer' : d.by} sent the ${stage} back${d.note ? `: ${d.note}` : ''}`;
   if (d.verdict === 'reject' && (stage === 'plan' || t.status !== 'verified')) await note(s, t.id, 'feedback', why);
@@ -527,9 +520,8 @@ async function decide(s, id, stage, d) {
 
 async function approve(input, ctx) {
   const stage = input.plan ? 'plan' : input.result ? 'result' : refuse('say --plan or --result');
-  if (input.ask) return input.said ? refuse('--ask opens the question; --said records their answer to it') : ask(input.id, stage, input.note, ctx);
-  if (input.said) return withStore((s) => relayed(s, input.id, stage, input, ctx));
-  return withStore((s) => decide(s, input.id, stage, { verdict: input.reject ? 'reject' : 'approve', by: ctx.by, note: input.note }));
+  if (input.ask) return ask(input.id, stage, input.note, ctx);
+  return withStore((s) => decide(s, input.id, stage, { verdict: input.reject ? 'reject' : 'approve', by: ctx.by, human: ctx.by === 'maintainer', note: input.note }));
 }
 
 // Ask the maintainer: the chat shows this call's result as a card, where they read what they are
@@ -543,7 +535,7 @@ async function ask(id, stage, said, ctx) {
     await s.update(t.id, { metadata: { ...t.metadata, [ASKING]: { token, stage, by: ctx.by, ...(said ? { note: said.slice(0, CAPS.plan) } : {}) } } });
     const { task: now, note, interview } = await asked(s, t.id, token);
     return {
-      asked: t.id, stage, note: `the maintainer reads it on the card in the chat and clicks Approve or Reject: wait for them. If the chat shows no card, ask them in plain words and record their reply word for word: idle approve ${t.id} --${stage} [--reject] --said "…"`,
+      asked: t.id, stage, note: `the maintainer reads it on the card in the chat and clicks Approve or Reject: wait for them. If the chat shows no card, ask them and record their verdict: idle approve ${t.id} --${stage} --by maintainer [--reject] --note "…"`,
       card: { id: t.id, token, stage, title: now.title, words: stage === 'plan' ? interview : now.consumer_scenario, goal: now.goal, plan: stage === 'plan' ? now.plan : undefined, from: ctx.by, note },
     };
   });
@@ -561,20 +553,7 @@ async function clicked(s, id, token, verdict, said) {
   return decide(s, id, stage, { verdict: verdict === 'approve' ? 'approve' : 'reject', by: 'maintainer', human: true, note: said });
 }
 
-// The maintainer answered in the chat rather than on the card: the agent records their words exactly,
-// as an answer to the question it opened, and the record says who relayed them.
-async function relayed(s, id, stage, input, ctx) {
-  const task = await load(s, id);
-  const t = stage === 'plan' ? (await nearest(s, task, RELEVANCE)) ?? task : task;
-  const open = t.metadata?.[ASKING];
-  if (open?.stage !== stage) refuse(`no question to the maintainer is open on the ${stage} of ${t.id}, or what it asked about changed — idle approve ${t.id} --${stage} --ask, then record their reply`);
-  const said = input.said.trim();
-  const verdict = input.reject ? 'reject' : 'approve';
-  if (verdict === 'approve') await note(s, t.id, stage === 'plan' ? 'feedback' : 'verdict', `the maintainer approved the ${stage} in the chat, relayed by ${ctx.by}: "${said}"`);
-  return decide(s, t.id, stage, { verdict, by: 'maintainer', human: true, relayed: ctx.by, note: input.reject ? `"${said}" (in the chat, relayed by ${ctx.by})` : said });
-}
-
-// ── Keeping the work alive: agents dispatch themselves; tick only notices what they left behind ──
+// ── Failures in a row ──────────────────────────────────────────────────────────────────────────
 
 const maxAttempts = () => Number(config().max_attempts ?? 3);
 
@@ -594,33 +573,6 @@ async function failed(s, taskId, why) {
   if (stop) await note(s, taskId, 'feedback', `stopped after ${n} failures in a row (max_attempts ${maxAttempts()}) — needs the maintainer`);
   await s.update(taskId, { ...(stop ? { status: 'blocked', claimed_by: null, claim_expires: null } : {}), metadata: { ...(await load(s, taskId)).metadata, [FAILURES]: n } });
   return stop;
-}
-
-// A claim whose lease ran out was left by an agent that stopped: hand the task back, saying who left it,
-// so whoever leads sees it come back. Checks that never finished run again. Both count as a failure.
-async function tick(input, ctx) {
-  const report = { freed: [], retried: [], stopped: [] };
-  const retry = [];
-  await withStore(async (s) => {
-    for (const t of await s.projectTasks(ctx.project)) {
-      if (t.status === 'claimed' && t.claim_expires && new Date(t.claim_expires) <= new Date()) {
-        const session = t.metadata?.[SESSION];
-        const left = `${t.claimed_by}'s claim ran out without handing the task back${session ? ` — its session: ${session}` : ''}`; // read before the store updates the row
-        await s.update(t.id, { status: 'open', claimed_by: null, claim_expires: null });
-        const stop = await failed(s, t.id, left);
-        (stop ? report.stopped : report.freed).push(t.id);
-      }
-      // A check attempt past its deadline died with whoever ran it, or could not run: one tick takes it over.
-      const deadline = Date.parse(t.metadata?.[SINCE] ?? 0) + CHECK_TIMEOUT_MS * Math.max(1, checksFor(t.project).length) + 60_000;
-      if (t.status === 'submitted' && deadline < Date.now()) {
-        if (await failed(s, t.id, 'its checks did not finish — running them again')) { report.stopped.push(t.id); continue; }
-        await s.update(t.id, { metadata: attempt(await load(s, t.id)) });
-        retry.push(await load(s, t.id));
-      }
-    }
-  });
-  for (const t of retry) report.retried.push({ id: t.id, status: (await verify(t)).status });
-  return report;
 }
 
 const CHECK_TIMEOUT_MS = Number(process.env.IDLE_CHECK_TIMEOUT_MS) || 15 * 60_000;
@@ -679,14 +631,8 @@ async function verify(submitted) {
   return withStore(async (s) => {
     const task = await load(s, submitted.id);
     if (task.status !== 'submitted' || task.metadata?.[ATTEMPT] !== submitted.metadata?.[ATTEMPT]) return task;
-    if (unrun) {
-      // Due at tick's next pass, which runs them again and counts it.
-      await note(s, task.id, 'verdict', `checks could not run — ${unrun}`);
-      await s.update(task.id, { metadata: { ...(await load(s, task.id)).metadata, [SINCE]: new Date(0).toISOString() } });
-      return load(s, task.id);
-    }
-    if (broke) {
-      await note(s, task.id, 'verdict', `checks failed — ${broke}`);
+    if (unrun || broke) {
+      await note(s, task.id, 'verdict', unrun ? `checks could not run — ${unrun}` : `checks failed — ${broke}`);
       await s.bump(task.id, 'check_failures');
       await s.update(task.id, { status: 'open', claimed_by: null, metadata: unstamped(await load(s, task.id)) });
       await failed(s, task.id);
@@ -698,7 +644,7 @@ async function verify(submitted) {
 }
 
 // One call = one transaction. A task left in `submitted` is then verified by the
-// system itself, outside any transaction. tick keeps its own transactions.
+// system itself, outside any transaction.
 export async function runOp(op, input, ctx) {
   if (op.standalone) return op.run(input, ctx);
   const result = await withStore((s) => op.run(s, input, ctx));

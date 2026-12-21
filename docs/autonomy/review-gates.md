@@ -85,11 +85,8 @@ chat shows its result as a card — for a plan: the goal, the plan and the maint
 for a result: how it is used and the steps to try it that the lead wrote (`--note`) — with **Approve**,
 **Reject** and a comment box. A click calls `verdict`, a tool visible only to the card (`visibility:
 ["app"]`), with the question's one-time token, and records `{ stage, by: maintainer, human: true, note }`.
-A host that does not render MCP Apps shows the tool's text only. There the agent asks in plain words
-and records the maintainer's reply with `--said "<their words>"` (and `--reject` if they sent it back):
-only as the answer to a question `--ask` opened, kept word for word with who relayed it
-(`{ by: maintainer, human: true, relayed: <agent> }`). An agent could invent a reply; the maintainer
-reverts it, and the words on record show it.
+A host that does not render MCP Apps shows the tool's text only. There the agent asks in the chat
+and records the maintainer's verdict `--by maintainer`; a verdict by the maintainer counts as theirs.
 
 The current verdict on each stage lives in `meta['idle:verdicts']`. A new goal or plan drops the plan
 verdict; a new submission, a reopening, or work changing under a parent drops the result verdict. A

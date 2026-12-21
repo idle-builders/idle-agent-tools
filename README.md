@@ -7,6 +7,12 @@
 
 ---
 
+## Intention
+
+> "My goal for agentic engineering is to get where hyper-performing senior teams are. They self-define and adapt structure to remove friction and drive success." — the maintainer
+
+So these tools enable; they do not manage. They are what a senior team of developers would want from its tools, not a factory line. Agents shape their own work, start their own help with their harness's subagents or another harness's CLI, and change the structure when it gets in the way. The record holds only what the next agent must know. A rule earns its place by removing friction; one that adds friction goes.
+
 Two plugins, usable together or apart. One marketplace serves both on every harness.
 
 ### [`idle-tasks/`](idle-tasks/) — the record of work

@@ -1,4 +1,4 @@
-// Work no one is watching: idle tick, and review depth by relevance and risk.
+// Claims left behind, and review depth by relevance and risk.
 // Through the CLI, against local PGlite (or Postgres like tasks.test.mjs).
 
 import assert from 'node:assert/strict';
@@ -42,33 +42,28 @@ function sandbox(config = () => ({})) {
   return { env, repo, git, run, task, create, click };
 }
 
-test('tick hands back a claim its agent left, says where it ran, counts it, and stops it after max_attempts', async () => {
+test('a claim its agent left is anyone\'s, says where it ran, and what keeps failing waits for the maintainer', async () => {
   const { env, repo, run, task, create } = sandbox(() => ({ max_attempts: 2 }));
-  const root = create('Stranded work', '--meta', JSON.stringify({ worktree: repo }));
-  const work = create('Left behind', '--parent', root, '--goal', 'x');
-  assert.deepEqual(run('tick').json.freed, [], 'a live claim is left alone');
+  const root = create('Left work', '--meta', JSON.stringify({ worktree: repo }));
+  const work = create('Left behind', '--parent', root, '--goal', 'x', '--risk', 'low');
   // Where each claimer runs: said on the claim, or read from the one harness id in its shell.
-  const where = [['--session', 'claude:s-1'], []];
+  task('--id', work, '--status', 'claimed', '--ttl', '0.01', '--by', 'builder-1', '--session', 'claude:s-1'); // its agent stops here
+  assert.match(run('show', root, '--state').out, /builder-1 \(claude:s-1\)/, 'whoever leads sees where to resume it');
+  await wait(1000);
   env.CODEX_THREAD_ID = 't-2';
+  task('--id', work, '--status', 'claimed', '--by', 'builder-2');
+  assert.equal(run('show', work).json.task.metadata['idle:session'], 'codex:t-2', 'an expired claim is anyone\'s');
   for (let i = 1; i <= 2; i++) {
-    task('--id', work, '--status', 'claimed', '--ttl', '0.01', '--by', `builder-${i}`, ...where[i - 1]); // its agent stops here
-    await wait(1000);
-    run('tick');
-    const t = run('show', work).json.task;
-    assert.equal(t.metadata['idle:failures'], i);
-    assert.match(t.verdict, new RegExp(`builder-${i}'s claim ran out without handing the task back — its session: ${['claude:s-1', 'codex:t-2'][i - 1]}`), 'whoever leads sees who left it, and where to resume it');
+    if (i > 1) task('--id', work, '--status', 'claimed', '--by', 'builder-2');
+    task('--id', work, '--status', 'submitted', '--by', 'builder-2');
+    run('approve', work, '--result', '--reject', '--note', `not yet ${i}`, '--by', 'reviewer');
   }
   const stopped = run('show', work).json.task;
   assert.equal(stopped.status, 'blocked', 'what keeps failing waits for the maintainer');
-  assert.match(stopped.feedback, /stopped after 2 failures in a row/);
-  const state = run('show', root, '--state').out;
-  assert.match(state, /## Attempts[\s\S]*2 failures in a row/, 'and the state shows why');
-  assert.match(state, new RegExp(`${work} blocked: \\*\\*Left behind\\*\\* — .*stopped after 2 failures in a row.* \\(last session codex:t-2\\)`), 'and where it last ran');
-
+  assert.match(run('show', root, '--state').out, new RegExp(`${work} blocked: \\*\\*Left behind\\*\\* — .*stopped after 2 failures in a row.* \\(last session codex:t-2\\)`), 'and the state shows why, and where it last ran');
   task('--id', work, '--status', 'open', '--by', 'maintainer');
-  run('tick');
-  assert.equal(run('show', work).json.task.status, 'open', 'unblocking gives it a fresh allowance');
-  env.CLAUDE_CODE_SESSION_ID = 's-3'; // codex started from claude sees both ids: it cannot tell which is its own
+  delete env.CODEX_THREAD_ID;
+  env.CLAUDE_CODE_SESSION_ID = 's-3'; env.CODEX_THREAD_ID = 't-3'; // codex started from claude sees both ids: it cannot tell which is its own
   task('--id', work, '--status', 'claimed', '--by', 'builder-3');
   assert.equal(run('show', work).json.task.metadata['idle:session'], undefined, 'and records none rather than a wrong one');
   assert.match(task('--id', work, '--status', 'claimed', '--by', 'builder-3', '--session', 'nowhere').err, /<harness>:<session id>/);
@@ -163,26 +158,17 @@ test('the result gate: low and medium need another agent, high needs the maintai
   assert.deepEqual([part, parent].map((t) => run('show', t).json.task.status), ['open', 'open'], 'work added under finished work opens it again, up the tree');
 });
 
-test('where the chat shows no card, the maintainer answers in words and an agent records them exactly', async () => {
-  const { repo, task, create, run, click } = sandbox();
+test('where the chat shows no card, an agent records the maintainer\'s verdict', async () => {
+  const { repo, task, create, run } = sandbox();
   const root = create('Chat gate', '--meta', JSON.stringify({ worktree: repo }));
   const t = create('Risky part', '--parent', root, '--goal', 'x', '--risk', 'high');
   task('--id', t, '--status', 'claimed', '--by', 'builder');
   task('--id', t, '--status', 'submitted', '--by', 'builder');
-  assert.match(run('approve', t, '--result', '--said', 'ship it', '--by', 'lead').err, /no question to the maintainer is open/, 'only an answer to a question that was asked');
-  const card = run('approve', t, '--result', '--ask', '--note', 'Try the export', '--by', 'lead').json;
-  assert.match(card.note, /--said/, 'the agent is told how, where no card shows');
-  run('approve', t, '--result', '--reject', '--said', 'The export is still empty.', '--by', 'lead');
-  const back = run('show', t).json.task;
-  assert.equal(back.status, 'open');
-  assert.match(back.verdict, /the maintainer sent the result back: "The export is still empty\." \(in the chat, relayed by lead\)/);
-
+  assert.match(run('approve', t, '--result', '--ask', '--by', 'lead').json.note, /--by maintainer/, 'the agent is told how, where no card shows');
+  run('approve', t, '--result', '--reject', '--note', 'the export is still empty', '--by', 'maintainer');
+  assert.match(run('show', t).json.task.verdict, /the maintainer sent the result back: the export is still empty/);
   task('--id', t, '--status', 'claimed', '--by', 'builder');
   task('--id', t, '--status', 'submitted', '--by', 'builder');
-  const asked = run('approve', t, '--result', '--ask', '--by', 'lead').json.card;
-  assert.equal(run('approve', t, '--result', '--said', 'Works now, ship it.', '--by', 'lead').json.status, 'done', 'their approval closes it');
-  const done = run('show', t).json.task;
-  assert.match(done.verdict, /the maintainer approved the result in the chat, relayed by lead: "Works now, ship it\."/);
-  assert.deepEqual((({ by, human, relayed, note }) => ({ by, human, relayed, note }))(done.metadata['idle:verdicts'].result), { by: 'maintainer', human: true, relayed: 'lead', note: 'Works now, ship it.' });
-  assert.match((await click(asked, 'reject')).refused, /answered/, 'and the card for that question is answered too');
+  assert.equal(run('approve', t, '--result', '--by', 'maintainer').json.status, 'done');
+  assert.equal(run('show', t).json.task.metadata['idle:verdicts'].result.human, true);
 });

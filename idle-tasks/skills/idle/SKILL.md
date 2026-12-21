@@ -73,7 +73,7 @@ when the session has them.
 | `task` | Create or update. Without `id` it creates — after searching: if similar live tasks exist it returns them instead, and `confirm` creates anyway. With `id` it changes fields, moves the task with `status`, appends `feedback`, `verdict`, or `outcome`. |
 | `memory` | Create or update, the same way (`--kind decision\|assumption\|taste\|retro`, `--summary`, `--details`, `--rejected`; omit `--task` for standing project-wide memory). `superseded-by` retires one. |
 | `show` | One task or memory. `brief`: what a worker starts from. `state`: the whole tree it belongs to — what needs attention, feedback, tree, ready, claims, recently done, project memory, decisions & assumptions, retro, outcome. |
-| `approve` | A verdict on a plan (`plan`) or a result (`result`): approve, or `reject` with a `note`. On rated work this is how a review is recorded; a result approval that completes the gate closes the work. `ask` asks the maintainer instead: the chat shows them a card where they click Approve or Reject; where it shows none, `said` records their reply word for word. |
+| `approve` | A verdict on a plan (`plan`) or a result (`result`): approve, or `reject` with a `note`. On rated work this is how a review is recorded; a result approval that completes the gate closes the work. `ask` asks the maintainer instead: the chat shows them a card where they click Approve or Reject; where it shows none, record their verdict `by` maintainer. |
 | `list` | Root tasks of this project; with `root` one of them as a tree; with `ready` what can be claimed; with `memories` project-wide memory (or with `root` a tree's memories, with `all` or `kind` memories across the project); with `search` matching tasks, outcomes and memories across the project. |
 
 `idle help <operation>` lists every input.
@@ -137,9 +137,8 @@ Propose each step, show what you would write, and write only what the maintainer
   (`meta: {"worktree": …}`). `review` holds a verified task until someone closes it; the reviewer, who
   did not do the work, gives the verdict, and once it is done anyone may close it. A shared database only
   when the maintainer brings one.
-- **Stranded work.** `idle tick` on the host's scheduler (a scheduled task, `/loop`, cron, a Codex
-  automation), every few minutes, from the repository root. Optional in the same file: `max_attempts`
-  (default 3).
+- **Failures.** Optional in the same file: `max_attempts` (default 3) — a task whose checks fail or
+  whose result is rejected that many times in a row waits for the maintainer.
 
 ## Starting a worker
 
@@ -158,7 +157,7 @@ env -u CLAUDE_CODE_SESSION_ID -u CODEX_THREAD_ID -u ANTIGRAVITY_CONVERSATION_ID 
 Headless, nobody answers a permission prompt: these flags let each run, commit from a worktree, and
 reach the record.
 What the agent does shows in the record; if it stops without handing back, its claim runs out and
-`idle tick` hands the task back.
+anyone may claim the task.
 
 **Claim with your `session`** — where you run, as `<harness>:<id>`: `claude:$CLAUDE_CODE_SESSION_ID`,
 `codex:$CODEX_THREAD_ID`, `agy:$ANTIGRAVITY_CONVERSATION_ID`. The `idle` command fills it in when only
@@ -201,19 +200,8 @@ call shows a card) and the chat shows them a card with what they are deciding �
 used and the steps to try it (pass them in `note`). Then wait: their click records it, through a tool only
 the card can call. A card works once, and not after what it asks about changes.
 
-Where the chat shows no card (a terminal, a phone, a cloud session), ask the same question in plain
-words and wait for their reply. Record it word for word as the answer to the question you opened:
-`approve <id> --result --said "<their words>"`, with `--reject` when they sent it back. Never put words
-in their mouth: only what they wrote in the chat counts.
-
-## Stranded work
-
-An agent that stops without handing back leaves its claim behind, and nobody may notice. `idle tick`
-does: it hands back every claim whose lease ran out, saying in `verdict` who left it and its session,
-so the task shows up again under Needs attention in `show --state`; it re-runs checks that never finished; and it blocks a
-task for the maintainer once it has failed `max_attempts` times in a row — checks failed, reviews
-rejected, claims left behind. Unblocking it starts the count over. It starts nothing: who does the work
-next is the lead's call. A worker that is still going claims again before its lease runs out.
+Where the chat shows no card, ask them and record what they decide: `approve <id> --result --by
+maintainer`, or `--reject` with their reason in `--note`.
 
 ## Target
 

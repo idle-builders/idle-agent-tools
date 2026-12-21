@@ -43,7 +43,6 @@ export function records(data) {
     // In one tree, or across the project: scopes clash across trees too.
     liveClaims: ({ root = null, project = null }) => tasks.filter((t) => live(t) && (root === null || t.root === root) && (project === null || t.project === project))
       .map(pick('id', 'root', 'title', 'claimed_by', 'scope', 'claim_expires', 'metadata')),
-    projectTasks: (project) => tasks.filter((t) => t.project === project && t.status !== 'archived').sort(byCreated),
     similarTasks: ({ title, root, project }) => similar(tasks.filter((t) => !['done', 'archived'].includes(t.status)
       && (root !== null ? t.root === root : t.project === project && !t.parent)), title, 'title').map(pick('id', 'title', 'status')),
     insertTask: (fields) => {
