@@ -1,6 +1,6 @@
 # Proposal: review depth by risk and relevance, and a click to approve
 
-*v2, 21 December 2026. v1 by claude/opus-5.5; cross-examined in round 1 by codex/gpt-6.3-astra
+*v3, 21 December 2026 — every round-2 objection taken ([gates2-astra.md](gates2-astra.md), [gates2-neon.md](gates2-neon.md)). v1 by claude/opus-5.5; cross-examined in round 1 by codex/gpt-6.3-astra
 ([gates1-astra.md](gates1-astra.md)) and agy/gemini-4-neon-high ([gates1-neon.md](gates1-neon.md)).
 Host research in [approve-hosts.md](approve-hosts.md).*
 
@@ -63,7 +63,7 @@ the root and wherever a part is more consequential than its root. Unrated work b
 | | Plan gate — before a task is claimed or launched | Result gate — before it is done |
 |---|---|---|
 | **low** | none | reviewed by an agent other than the builder (a subagent is fine) |
-| **medium** | the plan approved by an agent other than the one who wrote it | approved by an agent other than the builder, from another harness when one is installed |
+| **medium** | the plan approved by an agent other than the one who wrote it | approved by an agent other than the builder (`launch` prefers another harness when one is installed) |
 | **high** | the plan approved by the maintainer | an agent review, then the maintainer's approval after trying it |
 
 - **Which rating applies.** The plan gate uses the nearest relevance on the task's lineage; the approval
@@ -74,8 +74,13 @@ the root and wherever a part is more consequential than its root. Unrated work b
   *"T-x is high risk: the maintainer approves the result — `idle approve T-x --result --ask` gives them
   a link"*. A close that only lacks the human approval leaves the task `verified`.
 - **tick** launches reviewers only while an agent review is missing; when only the maintainer's decision
-  remains it reports `needs: maintainer` and strikes nothing. Low relevance replaces `meta.approved`
-  for `tick --launch`; unrated roots keep needing it (or a human plan approval).
+  remains it reports `needs: maintainer` and strikes nothing. For rated roots a satisfied plan gate
+  replaces `meta.approved` for `tick --launch`, and rated work runs with `review` off; unrated roots
+  still need `meta.approved` (or a human plan approval) and `review: true`.
+- **Finishing.** When the last required result approval arrives, idle closes the work if its existing
+  conditions hold: a `verified` task, or an `open` parent whose children are all done. A `--result`
+  approval also ends the reviewer's reservation, so tick does not count a reviewer that approved and
+  exited as one that vanished.
 
 ### 3. `idle approve` — *one operation, CLI and MCP*
 `approve <id> --plan | --result [--note …]` records an agent's approval (who, and its harness when
@@ -90,15 +95,20 @@ it that the lead wrote (`--note`), what changed, the checks and the agent review
 the page then closes and the process exits (also after a day unanswered). Localhost only: a session on
 another machine prints a link the maintainer's browser cannot reach — a stated limit.
 
-Approvals live in `meta['idle:approvals']`, bound to the plan or commit they saw.
+Approvals live in `meta['idle:approvals']`, bound to what they saw: a plan approval to the goal and
+plan text; a leaf's result approval to its submission attempt and checked commit (gone when it is
+reopened or sent back); a parent's to its worktree's `HEAD` at the time. Checked again when approving
+and when closing.
 
 ### 4. The skills — *text*
 `/orchestrate`: rate relevance and risk in the interview, reason in the plan; ask the maintainer to
 approve the plan only when relevance is high (low and medium proceed, medium after an agent's plan
 review); for high risk, write the cross-examination (how to try it, what to look for) and
-`approve --result --ask`. The launched reviewer's prompt and `/review`: on rated work, give the verdict
-with `approve --result` (or `--reject`) rather than closing. The idle skill: the table, and that the
-record now checks reviews on rated work.
+`approve --result --ask`. `/review` stays tracker-neutral: it records its verdict on a plan or a
+result the way the tracker's skill says. The idle skill's mapping table says how: `approve --plan` or
+`approve --result`, with `--reject` and a note to send it back. The launched reviewer's prompt says the
+same. The MCP server's instructions say `"review": true` is needed only for unrated work. The idle skill
+also gets the table, and that the record now checks reviews on rated work.
 
 ## Build first
 
