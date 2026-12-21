@@ -1,7 +1,7 @@
 # Proposal: more autonomy without losing maintainability
 
 *Since: `launch` and `tick --launch` are gone — the lead starts its own workers, in any harness from
-the shell. `tick` only hands back what a stopped agent left behind and re-runs unfinished checks.*
+the shell. `tick` is gone too: an expired claim is anyone's.*
 
 *v4.2, 21 December 2026 — v4.1 plus Astra's two round-6 fixes (renew live launches in tick; corrected diff rationale). v3.2 was agreed by all three agents (claude/opus-5.5, codex/gpt-6.3-astra,
 agy/gemini-4-neon-high) after four rounds. The maintainer then pushed back; v4 took their words; v4.1
