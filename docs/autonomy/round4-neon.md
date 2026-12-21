@@ -1,3 +1,0 @@
-Resolved. A1 in [proposal.md](file:///Users/tg/Development/idle-agent-tools.worktrees/autonomy-proposal/docs/autonomy/proposal.md#L69-L78) now counts overdue/expired check attempts (including runners that die before writing), crashed runs, and expired worker or review leases toward `max_attempts`, and updates *Seen working* for hung attempts. That addresses both [round3-astra.md](file:///Users/tg/Development/idle-agent-tools.worktrees/autonomy-proposal/docs/autonomy/round3-astra.md) and [round3-neon.md](file:///Users/tg/Development/idle-agent-tools.worktrees/autonomy-proposal/docs/autonomy/round3-neon.md). No remaining blocking problems in v3.2.
-
-Final: AGREE

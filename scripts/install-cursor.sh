@@ -77,11 +77,9 @@ node "$SRC/scripts/remove-retired.mjs" "$SKILLS_DIR" "$TARGET/.cursor/agents"
 mkdir -p "$SKILLS_DIR" "$HOOKS_DIR"
 cp -R "$SRC/idle-skills/skills/." "$SKILLS_DIR/"
 cp -R "$SRC/idle-tasks/skills/." "$SKILLS_DIR/"
-cp "$SRC/idle-skills/hooks/session-start.sh" "$SRC/idle-skills/hooks/edit-streak.sh" "$SRC/idle-skills/hooks/thrash-detector.mjs" \
-   "$SRC/idle-tasks/hooks/inject.mjs" "$HOOKS_DIR/"
+cp "$SRC/idle-skills/hooks/session-start.sh" "$HOOKS_DIR/"
 cp "$SRC/idle-tasks/hooks/session-start.mjs" "$HOOKS_DIR/idle-tasks-session-start.mjs"
-chmod +x "$HOOKS_DIR/session-start.sh" "$HOOKS_DIR/edit-streak.sh" "$HOOKS_DIR/thrash-detector.mjs" \
-          "$HOOKS_DIR/inject.mjs"
+chmod +x "$HOOKS_DIR/session-start.sh"
 
 cat > "$HOOKS_FILE" <<'EOF'
 {
@@ -90,20 +88,6 @@ cat > "$HOOKS_FILE" <<'EOF'
     "sessionStart": [
       { "command": "bash .cursor/hooks/session-start.sh cursor" },
       { "command": "node .cursor/hooks/idle-tasks-session-start.mjs cursor" }
-    ],
-    "postToolUse": [
-      {
-        "matcher": "Write|Edit|MultiEdit",
-        "command": "bash .cursor/hooks/edit-streak.sh cursor"
-      },
-      {
-        "matcher": "Write|Edit|MultiEdit",
-        "command": "node .cursor/hooks/thrash-detector.mjs cursor"
-      },
-      {
-        "matcher": "Skill|skill",
-        "command": "node .cursor/hooks/inject.mjs cursor"
-      }
     ]
   }
 }

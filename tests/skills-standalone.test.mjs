@@ -22,7 +22,7 @@ const TRACKER = [
 function files(dir) {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
     const p = join(dir, e.name);
-    if (e.isDirectory()) return e.name === 'node_modules' || e.name === 'viewer' ? [] : files(p);
+    if (e.isDirectory()) return e.name === 'node_modules' ? [] : files(p);
     return [p];
   });
 }
@@ -32,7 +32,6 @@ const shipped = [
   join(skills, '.codex/automations/weekly-self-improve.toml'),
   join(skills, 'sidecars/weekly-self-improve/sidecar.json'),
   ...files(join(skills, 'hooks')),
-  join(skills, '.opencode', 'plugins', 'pipeline.js'),
   join(skills, 'pipeline.config.example.yml'),
 ];
 

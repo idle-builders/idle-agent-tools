@@ -26,12 +26,12 @@ you + lead     lead    builder   reviewer   lead
 
 | Path | Role |
 |---|---|
-| [`idle-tasks/`](idle-tasks/) | The **idle-tasks** plugin: the `idle` CLI and MCP server, the `idle` skill, the skill-load hook, its manifests for every harness. Published to npm as `idle-agent-tasks` |
+| [`idle-tasks/`](idle-tasks/) | The **idle-tasks** plugin: the `idle` CLI and MCP server, the `idle` skill, the session-start hook, its manifests for every harness. Published to npm as `idle-agent-tasks` |
 | [`idle-skills/`](idle-skills/) | The **idle-skills** plugin: skills, hooks, its manifests for every harness |
 | [`.claude-plugin/marketplace.json`](.claude-plugin/marketplace.json), [`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json), [`.cursor-plugin/marketplace.json`](.cursor-plugin/marketplace.json) | The marketplace, for Claude Code, Codex and Cursor |
 | [`scripts/`](scripts/) | Installers for the harnesses without a marketplace |
 | [`tests/`](tests/) | `npm run verify` — the backend against PGlite (and Postgres with `IDLE_TEST_DATABASE_URL`), the hooks, the installers |
-| [`docs/task-backend/`](docs/task-backend/) | The design record: the interview Q&A everything traces back to, the plan, the research |
+| [`docs/autonomy/`](docs/autonomy/) | The design record of unattended work and review depth |
 
 ## Install
 
@@ -44,7 +44,7 @@ Support levels differ by host:
 | **Cursor** | yes | yes | plugin (MCP from npm) | native plugin / Team Marketplace, or `scripts/install-cursor.sh` |
 | **Codex** | yes | yes | plugin (MCP from npm) | plugin marketplace |
 | **Antigravity** | yes | no | plugin (MCP from npm) | `scripts/install-antigravity.sh` |
-| **opencode** | yes | yes | installer writes `opencode.json` | `scripts/install-opencode.sh` (JS plugin is hooks-only) |
+| **opencode** | yes | yes | installer writes `opencode.json` | `scripts/install-opencode.sh` |
 | **Copilot / Gemini** | copy or APM | yes | add the MCP server yourself | hooks configs shipped; skills via APM or manual copy |
 
 Anywhere else, the record of work is one MCP server: `npx -y idle-agent-tasks mcp`.
@@ -154,7 +154,7 @@ Codex reads a repository's `.codex/` only when the repository is trusted (`trust
 
 ### opencode — installer
 
-[`idle-skills/.opencode/plugins/pipeline.js`](idle-skills/.opencode/plugins/pipeline.js) covers post-edit guards, [`idle-tasks/.opencode/plugins/idle.js`](idle-tasks/.opencode/plugins/idle.js) the skill-load evidence. For skills and session-start guidance:
+For skills, session-start guidance and the record of work:
 
 ```text
 scripts/install-opencode.sh            # current project
@@ -165,7 +165,6 @@ scripts/install-opencode.sh --global   # ~/.config/opencode
 | Piece | Destination |
 |---|---|
 | Skills | `.opencode/skills/` |
-| Post-edit guards, skill-load evidence | `.opencode/plugins/pipeline.js`, `.opencode/plugins/idle.js` |
 | Session-start | managed block in `AGENTS.md` |
 | Record of work | `mcp.idle` in `opencode.json` (started from npm) |
 

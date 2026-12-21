@@ -3,32 +3,23 @@
   "version": "1.0.0",
   "description": "Idle agent tools: a shared record of work for coding agents (idle-tasks) and a multi-agent development workflow on top of it (idle-skills).",
   "type": "module",
-  "main": "./opencode.mjs",
-  "exports": {
-    ".": "./opencode.mjs"
-  },
   "files": [
     "idle-skills/",
     "!idle-skills/**/node_modules/**",
-    "!idle-skills/**/.annotations/**",
-    "!idle-skills/**/.vite/**",
     "idle-tasks/",
     "!idle-tasks/node_modules/**",
     "scripts/",
-    "opencode.mjs",
     "README.md",
     "LICENSE"
   ],
   "scripts": {
     "test": "node --test tests/*.test.mjs",
-    "check:opencode-plugin": "node --check idle-skills/.opencode/plugins/pipeline.js && node --check idle-tasks/.opencode/plugins/idle.js",
     "check:codex-installer": "bash -n scripts/install-codex.sh",
     "check:installers": "for f in scripts/install-*.sh; do bash -n \"$f\" || exit 1; done",
-    "verify": "npm run check:opencode-plugin && npm run check:installers && npm test"
+    "verify": "npm run check:installers && npm test"
   },
   "keywords": [
     "opencode",
-    "opencode-plugin",
     "agent-skills",
     "multi-agent",
     "pipeline",
