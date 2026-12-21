@@ -17,9 +17,6 @@ export function tree(rows) {
   return lines.join('\n');
 }
 
-// Where a launched run works, so others can find it: ` (claude on host, log …)`.
-export const whereRuns = (run) => (run?.harness ? ` (${run.harness} on ${run.host}${run.log ? `, log ${run.log}` : ''})` : '');
-
 // The nearest rating on a lineage (root first), and where it was set.
 const rated = (line, key, label) => { const t = [...line].reverse().find((r) => r.metadata?.[key]); return t ? `${label} ${t.metadata[key]}${t === line.at(-1) ? '' : ` (from ${t.id})`}` : ''; };
 
@@ -95,11 +92,7 @@ export async function state(s, root) {
       return why ? `${t.id} submitted, but its checks could not run: ${why} — fix that and submit it again: **${t.title}**`
         : `${t.id} submitted, but its checks never finished — submit it again to re-run them: **${t.title}**`;
     }),
-    ...rows.filter((t) => t.status === 'verified').map((t) => {
-      const r = t.metadata?.['idle:run'];
-      return r?.role === 'review-result' && Date.parse(r.expires) > Date.now() ? `${t.id} verified, being reviewed by ${r.by}${whereRuns(r)}: **${t.title}**`
-        : `${t.id} verified, waiting for review: **${t.title}**${checkedTag(t)}`;
-    }),
+    ...rows.filter((t) => t.status === 'verified').map((t) => `${t.id} verified, waiting for review: **${t.title}**${checkedTag(t)}`),
     ...rows.filter((t) => t.status === 'open' && kids(t).length && kids(t).every((c) => !open(c)))
       .map((t) => `${t.id} every child is done — is the goal reached? **${t.title}**`),
     ...rows.filter((t) => open(t) && t.memory_refs.some((m) => superseded.includes(m)))
@@ -118,7 +111,7 @@ export async function state(s, root) {
     section('Feedback from the work', feedback.map((t) => `**${t.id} ${t.title}**\n${t.feedback}`).join('\n')),
     section('Tree', `\`\`\`\n${tree(rows)}\n\`\`\``),
     section('Ready to claim', bullets(ready, (t) => `${t.id} ${t.title}`)),
-    section('Live claims', bullets(claims, (c) => `${c.id} ${c.claimed_by}${whereRuns(c.metadata?.['idle:run'])} — ${c.scope.join(', ') || 'no scope'}`)),
+    section('Live claims', bullets(claims, (c) => `${c.id} ${c.claimed_by} — ${c.scope.join(', ') || 'no scope'}`)),
     section('Attempts', bullets(tries, ([t, counts]) => `${t.id} ${t.title}: ${counts.join(', ')}`)),
     section('Recently done — contradict what is not', bullets(done, (t) => `${t.id} **${t.title}** — ${firstLine(t.goal)}${checkedTag(t)}`)),
     section('Project memory', bullets(projectMemory, formatStateMemory)),

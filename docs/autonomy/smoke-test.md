@@ -1,5 +1,8 @@
 # Seen working with the real harnesses — 21 December 2026
 
+`idle launch` and `tick --launch` were removed after this: agents dispatch themselves. The harness
+command lines that worked here are the ones the idle skill now gives for starting an agent by hand.
+
 On a scratch git repository with its own `IDLE_HOME`, using this branch's `idle`:
 
 | Run | What happened |

@@ -112,7 +112,7 @@ reviewed. This is where their pieces live:
 | relevance and risk | `task --relevance low\|medium\|high --risk low\|medium\|high` on the root, and on any part more consequential than its root |
 | a review of the plan | `approve <root> --plan` by an agent other than its author (`--reject --note` to send it back) |
 | the maintainer's approval of the plan or the result | `approve <id> --plan --ask` or `--result --ask`, as the MCP tool: the chat shows them a card |
-| dispatching a builder or a reviewer | `idle launch <id>` — a reviewer in another harness than the builder |
+| a builder or a reviewer in another harness | started from the shell with the brief (Starting a worker) |
 | counts of failed checks, bounced reviews, failures in a row | Attempts in `show --state` |
 | where the work stands | `show --state` |
 | the brief | `show --brief`; the lead spawns with it as the prompt |
@@ -137,32 +137,39 @@ Propose each step, show what you would write, and write only what the maintainer
   (`meta: {"worktree": …}`). `review` holds a verified task until someone closes it; the reviewer, who
   did not do the work, gives the verdict, and once it is done anyone may close it. A shared database only
   when the maintainer brings one.
-- **Unattended work.** `idle tick --launch` on the host's scheduler (a scheduled task, `/loop`, cron, a
-  Codex automation), every few minutes, from the repository root. It runs rated work only. Optional
-  knobs in the same file: `max_attempts` (default 3), and `harnesses` to override or add a harness's
-  command.
+- **Stranded work.** `idle tick` on the host's scheduler (a scheduled task, `/loop`, cron, a Codex
+  automation), every few minutes, from the repository root. Optional in the same file: `max_attempts`
+  (default 3).
 
 ## Starting a worker
 
-A worker needs nothing but its brief. `idle launch <id>` starts one in the background — a builder for a
-ready task, a reviewer for a plan or a result waiting for one — in `claude`, `codex` or `agy`
-(`--harness`; a reviewer goes to another harness than the builder's when there is one). It claims first,
-starts the harness in the task's worktree with the brief and its own name in `IDLE_BY`, and records the
-run on the task: `show --state` lists where each claim runs and its log.
+The lead starts its own workers; the record never does. A worker needs nothing but its brief and its
+name: a subagent in your own harness, or an agent in another one, started from the shell in the task's
+worktree, in the background — every harness runs headless from its CLI, and they all read and write
+this record. Tell it which skill to load, then give it the brief:
 
-By hand in any harness: `IDLE_BY=builder-2/sonnet <harness> "$(idle show <id> --brief)"`.
+```bash
+IDLE_BY=reviewer-1/codex codex exec -s workspace-write --add-dir ~/.idle --add-dir "$(git rev-parse --path-format=absolute --git-common-dir)" -C <worktree> "Load /review … $(idle show <id> --brief)"
+IDLE_BY=reviewer-1/claude claude -p --permission-mode auto --permission-prompts none "Load /review … $(idle show <id> --brief)"
+IDLE_BY=reviewer-1/agy agy --mode auto --settings '{"permissions":{"allow":["mcp(idle-tasks_idle/*)"]}}' -p "Load /review … $(idle show <id> --brief)"
+```
+
+Headless, nobody answers a permission prompt: these flags let each run, commit from a worktree, and
+reach the record.
+What the agent does shows in the record; if it stops without handing back, its claim runs out and
+`idle tick` hands the task back.
 
 ## Review depth
 
 How much review work gets follows what is at stake. **Relevance** — how much the plan matters — decides
 who reviews the plan before work under it starts; **risk** — how much the result can hurt — decides who
-reviews the result before it is done. The record holds it: a claim, launch or close that skipped its gate
+reviews the result before it is done. The record holds it: a claim or close that skipped its gate
 is refused with what is missing.
 
 | | plan | result |
 |---|---|---|
 | **low** | nothing | an agent other than the builder (a subagent will do) |
-| **medium** | an agent other than the plan's author | an agent other than the builder; `launch` prefers another harness |
+| **medium** | an agent other than the plan's author | an agent other than the builder, in another harness when there is one |
 | **high** | the maintainer | the maintainer, having tried it |
 
 The plan's relevance is the nearest one up the tree, and one approval of a plan covers everything under
@@ -177,18 +184,14 @@ call shows a card) and the chat shows them a card with what they are deciding �
 used and the steps to try it (pass them in `note`). Then wait: their click records it, through a tool only
 the card can call. A card works once, and not after what it asks about changes.
 
-## Unattended
+## Stranded work
 
-`idle tick` keeps the work moving without anyone starting sessions: it renews launched runs still alive,
-frees those that ended without handing the task back or giving a verdict (an exit code is not a
-hand-back), re-runs checks that never finished, and blocks a task for the maintainer once it has failed
-`max_attempts` times in a row — checks failed, reviews rejected, runs that ended. Unblocking it starts
-the count over. It prints what needs whom: a worker, a plan review, a review, the planner, the maintainer.
-
-`idle tick --launch` also starts one run, when none is going in the project and no checks are running:
-for rated work with a goal, a reviewer for a plan or a result first, else a builder. Unrated work is
-launched by hand. What a reviewer sends back — a plan, or a parent's result — goes to the planner, not
-to another reviewer.
+An agent that stops without handing back leaves its claim behind, and nobody may notice. `idle tick`
+does: it hands back every claim whose lease ran out, saying in `verdict` who left it, so the task shows
+up again under Needs attention in `show --state`; it re-runs checks that never finished; and it blocks a
+task for the maintainer once it has failed `max_attempts` times in a row — checks failed, reviews
+rejected, claims left behind. Unblocking it starts the count over. It starts nothing: who does the work
+next is the lead's call. A worker that is still going claims again before its lease runs out.
 
 ## Target
 

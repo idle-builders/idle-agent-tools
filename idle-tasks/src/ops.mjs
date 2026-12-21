@@ -4,13 +4,13 @@
 // ctx: { by, project }. A Refused error is an expected "no", not a crash.
 
 import { randomBytes } from 'node:crypto';
-import { spawn, spawnSync } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync, writeFileSync } from 'node:fs';
-import { hostname, tmpdir } from 'node:os';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { alive, checksFor, config, home, mode, withStore } from './store.mjs';
+import { checksFor, config, home, mode, withStore } from './store.mjs';
 import { CAPS } from './schema.mjs';
-import { brief, state, tree, whereRuns } from './views.mjs';
+import { brief, state, tree } from './views.mjs';
 import { workdir } from './context.mjs';
 
 export class Refused extends Error {}
@@ -65,14 +65,13 @@ const verified = (s, task, checked) => s.update(task.id, { status: 'verified', m
 const STAMP = 'idle:checked';
 const ATTEMPT = 'idle:attempt';
 const SINCE = 'idle:attempt_at'; // when the current check attempt started: tick retries it once it is overdue
-const RUN = 'idle:run'; // the run idle launched on this task: { role, by, harness, host, pid, log, expires }
 const FAILURES = 'idle:failures'; // failures in a row; at max_attempts the task waits for the maintainer
 const RELEVANCE = 'idle:relevance'; // low | medium | high: who reviews the plan
 const RISK = 'idle:risk'; // low | medium | high: who reviews the result
 const PLAN_BY = 'idle:plan_by'; // who last wrote the goal or plan
 const VERDICTS = 'idle:verdicts'; // the current verdict on the plan and on the result
 const ASKING = 'idle:asking'; // the maintainer's open question: { token, stage, by, note }
-const SYSTEM = [STAMP, ATTEMPT, SINCE, RUN, FAILURES, RELEVANCE, RISK, PLAN_BY, VERDICTS, ASKING, 'check_failures', 'review_bounces', 'reopens'];
+const SYSTEM = [STAMP, ATTEMPT, SINCE, FAILURES, RELEVANCE, RISK, PLAN_BY, VERDICTS, ASKING, 'check_failures', 'review_bounces', 'reopens'];
 // A verdict, and an open link, hold only for what was judged: a new plan or a new result drops them.
 function unjudged(meta, stage) {
   const { [VERDICTS]: { [stage]: _, ...kept } = {}, [ASKING]: asking, ...rest } = meta ?? {};
@@ -116,7 +115,7 @@ async function clash(s, task, scope) {
   const here = await at(task);
   for (const other of await s.liveClaims({ project: task.project })) {
     if (other.id === task.id) continue;
-    const holder = `${other.id}, claimed by ${other.claimed_by}${whereRuns(other.metadata?.[RUN])}`;
+    const holder = `${other.id}, claimed by ${other.claimed_by}`;
     if (scope.length && other.scope.length) {
       const hit = scope.find((a) => other.scope.some((b) => overlaps(a, b)));
       if (hit) refuse(`scope "${hit}" overlaps ${holder}`);
@@ -414,7 +413,7 @@ export const OPS = [
     name: 'doctor', cliOnly: true, summary: 'Which mode this machine is on, where the data lives, and whether it is reachable.',
     run: async (s, input, ctx) => ({
       mode: mode(), home: home(), project: ctx.project, checks: checksFor(ctx.project), review: !!config().review,
-      harnesses: Object.keys(harnesses()), max_attempts: maxAttempts(),
+      max_attempts: maxAttempts(),
       tasks: s.count(),
     }),
   },
@@ -442,15 +441,8 @@ export const OPS = [
   },
   {
     name: 'tick', cliOnly: true, standalone: true,
-    summary: 'Keep the work moving: renew launched runs still alive, free those that ended without handing back, re-run checks that never finished, stop a task that keeps failing, and say what needs whom. --launch also starts the next run for rated work. Safe to run on a schedule, and twice at once.',
-    flags: { launch: { type: 'bool', desc: 'start one run for the next rated task, if none is going in this project: a reviewer for a plan or result, else a builder' } },
+    summary: 'Notice what stopped agents left behind: hand back claims whose lease ran out, re-run checks that never finished, and stop a task that keeps failing for the maintainer. Safe to run on a schedule, and twice at once.',
     run: (input, ctx) => tick(input, ctx),
-  },
-  {
-    name: 'launch', cliOnly: true, standalone: true, args: ['id'],
-    summary: 'Start a session for one task in a harness, in the background: a builder for a ready task, a reviewer for a plan or a result waiting for one. Claims (or reserves the review) first, then starts the harness with the brief; its identity is set in IDLE_BY.',
-    flags: { harness: { type: 'string', desc: 'claude, codex, agy, or one configured in ~/.idle/config.json "harnesses"; default: the first, and for a review one other than the builder\'s' } },
-    run: (input, ctx) => launch(input, ctx),
   },
 ];
 
@@ -517,7 +509,6 @@ async function decide(s, id, stage, d) {
   if (stage === 'result') await judgeable(s, t);
   if (!d.human && d.by === (stage === 'plan' ? t.metadata?.[PLAN_BY] : t.claimed_by)) refuse(`${d.by} ${stage === 'plan' ? 'wrote the plan of' : 'built'} ${t.id}; another agent judges it`);
   const meta = unjudged(t.metadata, stage);
-  if (meta[RUN]?.role !== 'build') delete meta[RUN]; // a reviewer's run ends with its verdict
   meta[VERDICTS] = { ...meta[VERDICTS], [stage]: { verdict: d.verdict, by: d.by, human: !!d.human, ...(d.note ? { note: d.note.slice(0, CAPS.entry) } : {}), at: new Date().toISOString() } };
   await s.update(t.id, { metadata: meta });
   const why = `${d.human ? 'the maintainer' : d.by} sent the ${stage} back${d.note ? `: ${d.note}` : ''}`;
@@ -562,32 +553,9 @@ async function clicked(s, id, token, verdict, said) {
   return decide(s, id, stage, { verdict: verdict === 'approve' ? 'approve' : 'reject', by: 'maintainer', human: true, note: said });
 }
 
-// ── Running work without a human starting each session ─────────────────────────────────────────
+// ── Keeping the work alive: agents dispatch themselves; tick only notices what they left behind ──
 
-// One argv per harness, placeholders replaced literally, never through a shell. Permissions are the
-// harness's own: each must run without anyone to answer a prompt. Configure more, override one, or
-// switch one off with null, in ~/.idle/config.json { "harnesses": { "<name>": [argv…] | null } }.
-const HARNESSES = {
-  claude: ['claude', '-p', '--permission-mode', 'auto', '--permission-prompts', 'none', '--name', '{name}', '--', '{prompt}'],
-  codex: ['codex', 'exec', '-s', 'workspace-write', '--add-dir', '{idle_home}', '--add-dir', '{git_dir}', '-C', '{worktree}', '{prompt}'],
-  // Headless agy denies what it would have to ask about, MCP included: it may use idle's own server.
-  agy: ['agy', '--mode', 'auto', '--settings', '{"permissions":{"allow":["mcp(idle-tasks_idle/*)"]}}', '-p', '{prompt}'],
-};
-const harnesses = () => Object.fromEntries(Object.entries({ ...HARNESSES, ...config().harnesses })
-  .filter(([, argv]) => Array.isArray(argv) && argv.length));
-const installed = (cmd) => (cmd.includes('/') ? existsSync(cmd)
-  : (process.env.PATH ?? '').split(':').some((dir) => dir && existsSync(join(dir, cmd))));
 const maxAttempts = () => Number(config().max_attempts ?? 3);
-const LAUNCH_TTL = 30; // minutes; tick renews it while the run is alive
-const later = () => new Date(Date.now() + LAUNCH_TTL * 60_000).toISOString();
-const here = (r) => !!r?.pid && r.host === hostname(); // only this machine can see a pid
-const gone = (r) => here(r) && !alive(r.pid);
-// The run still holding a task: a builder its claim, a reviewer the plan or result it was started for.
-const current = (t) => {
-  const r = t.metadata?.[RUN];
-  if (!r || (r.role === 'build' ? t.status !== 'claimed' || t.claimed_by !== r.by : !['open', 'verified'].includes(t.status))) return null;
-  return r;
-};
 
 // What the system writes never fails a pass: a full log loses its oldest lines instead.
 async function note(s, taskId, field, text) {
@@ -607,38 +575,17 @@ async function failed(s, taskId, why) {
   return stop;
 }
 
-// The next step for a task, or null. tick reports who it waits for, and launches by it.
-async function next(s, t, ready) {
-  if (t.status === 'blocked') return 'unblock';
-  if (t.status === 'proposed') return 'planner';
-  if (!['open', 'verified'].includes(t.status) || current(t)) return null;
-  const plan = await planNeeds(s, t); // work under a plan waiting for approval waits with it
-  const sentBack = (stage) => t.metadata?.[VERDICTS]?.[stage]?.verdict === 'reject';
-  if (plan) return plan.owner.id !== t.id ? null : sentBack('plan') ? 'planner' : plan.who === 'agent' ? 'review-plan' : 'ask-plan';
-  const kids = await s.children(t.id);
-  if (t.status === 'verified' || (kids.length && kids.every((c) => ['done', 'archived'].includes(c.status)))) {
-    const gate = await resultNeeds(s, t);
-    if (!gate || sentBack('result')) return t.status === 'verified' ? 'review' : 'planner';
-    return gate.who === 'agent' ? 'review-result' : 'ask-result';
-  }
-  return ready.has(t.id) ? 'build' : null;
-}
-const WHO = { build: 'worker', 'review-plan': 'plan review', 'review-result': 'review', review: 'review', 'ask-plan': 'maintainer', 'ask-result': 'maintainer', unblock: 'maintainer', planner: 'planner' };
-
+// A claim whose lease ran out was left by an agent that stopped: hand the task back, saying who left it,
+// so whoever leads sees it come back. Checks that never finished run again. Both count as a failure.
 async function tick(input, ctx) {
-  const report = { renewed: [], freed: [], retried: [], stopped: [], needs: [] };
+  const report = { freed: [], retried: [], stopped: [] };
   const retry = [];
   await withStore(async (s) => {
     for (const t of await s.projectTasks(ctx.project)) {
-      const r = current(t);
-      if (r && here(r) && alive(r.pid)) {
-        await s.update(t.id, { metadata: { ...t.metadata, [RUN]: { ...r, expires: later() } } });
-        if (r.role === 'build') await s.lease(t.id, t.claimed_by, LAUNCH_TTL);
-        report.renewed.push(t.id);
-      } else if (r && (gone(r) || Date.parse(r.expires) <= Date.now())) {
-        const { [RUN]: _, ...meta } = t.metadata;
-        await s.update(t.id, r.role === 'build' ? { status: 'open', claimed_by: null, claim_expires: null, metadata: unstamped({ metadata: meta }) } : { metadata: meta });
-        const stop = await failed(s, t.id, `${r.by}'s run ended without ${r.role === 'build' ? 'handing the task back' : 'a verdict'}${r.log ? ` — its log: ${r.log}` : ''}`);
+      if (t.status === 'claimed' && t.claim_expires && new Date(t.claim_expires) <= new Date()) {
+        const left = t.claimed_by; // the store may hand back the row it updates
+        await s.update(t.id, { status: 'open', claimed_by: null, claim_expires: null });
+        const stop = await failed(s, t.id, `${left}'s claim ran out without handing the task back`);
         (stop ? report.stopped : report.freed).push(t.id);
       }
       // A check attempt past its deadline died with whoever ran it, or could not run: one tick takes it over.
@@ -651,100 +598,7 @@ async function tick(input, ctx) {
     }
   });
   for (const t of retry) report.retried.push({ id: t.id, status: (await verify(t)).status });
-  // Who each task waits for, and with --launch one run for the next rated step: reviews before new work.
-  const steps = await withStore(async (s) => {
-    const ready = new Set((await s.ready({ project: ctx.project })).map((t) => t.id));
-    const out = [];
-    for (const t of await s.projectTasks(ctx.project)) {
-      const step = await next(s, t, ready);
-      if (step) out.push({ t, step, auto: UNATTENDED.includes(step) && !!t.goal.trim() && !!(await riskOf(s, t)) });
-    }
-    return out;
-  });
-  report.needs = steps.map(({ t, step }) => ({ id: t.id, needs: WHO[step], title: t.title }));
-  if (!input.launch) return report;
-  report.launched = [];
-  for (const { t } of steps.filter((x) => x.auto).sort((a, b) => UNATTENDED.indexOf(a.step) - UNATTENDED.indexOf(b.step))) {
-    try {
-      report.launched.push(await launch({ id: t.id }, ctx, { bounded: true }));
-      break;
-    } catch (err) {
-      if (!(err instanceof Refused)) throw err;
-      if (err.busy) break;
-      report.launched.push({ id: t.id, refused: err.message });
-    }
-  }
   return report;
-}
-const UNATTENDED = ['review-result', 'review-plan', 'build'];
-
-const PROMPTS = {
-  build: (t, by) => `You are ${by}, a builder that idle launched for task ${t.id}. Load the /build skill and build it; the brief below is your task. It is already claimed for you, and your identity in the record is set (IDLE_BY) — do not pass --by. Hand back in exactly one way: submit it (idle task --id ${t.id} --status submitted), block it with --feedback, or propose children and release it. Never leave it claimed.`,
-  'review-result': (t, by, worktree) => `You are ${by}, a reviewer that idle launched for task ${t.id}, which you did not build. Load the /review skill and review the result in ${worktree}: read the whole diff, and try it the way it is used. Your identity in the record is set (IDLE_BY) — do not pass --by. Then give the verdict in the record: idle approve ${t.id} --result, or idle approve ${t.id} --result --reject --note naming the blocking findings.`,
-  'review-plan': (t, by) => `You are ${by}, a reviewer that idle launched for task ${t.id}, to challenge its plan, which you did not write. Load the /review skill and judge the goal and plan below against what the maintainer asked for. Your identity in the record is set (IDLE_BY) — do not pass --by. Then give the verdict in the record: idle approve ${t.id} --plan, or idle approve ${t.id} --plan --reject --note naming what must change.`,
-};
-
-async function launch(input, ctx, { bounded = false } = {}) {
-  const all = harnesses();
-  const names = Object.keys(all);
-  const usable = names.filter((h) => installed(all[h][0]));
-  const runId = id('R');
-  const job = await withStore(async (s) => {
-    const task = await load(s, input.id);
-    const step = await next(s, task, new Set((await s.ready({ root: task.root })).map((t) => t.id)));
-    const role = step?.startsWith('review-') ? step : step === 'review' ? 'review-result' : 'build';
-    if (current(task)) refuse(`${task.id} already has a run: ${current(task).by}`);
-    if (bounded) {
-      if (!UNATTENDED.includes(step)) refuse(`${task.id} has nothing to run now`);
-      // Inside the reservation's own transaction, so two ticks at once cannot both start one.
-      const busy = (await s.projectTasks(task.project)).find((t) => current(t) || t.status === 'submitted');
-      if (busy) throw Object.assign(new Refused(`${busy.id} is ${busy.status === 'submitted' ? 'being checked' : `worked on by ${current(busy).by}`}`), { busy: true });
-    }
-    // Review from another family than the one that built it, when one is installed.
-    const built = task.metadata?.[RUN]?.harness;
-    const harness = input.harness ?? (role === 'build' ? usable[0] : usable.find((h) => h !== built) ?? built) ?? names[0];
-    if (!Array.isArray(all[harness])) refuse(`no harness "${harness}" — name one of ${names.join(', ')}, or add it to ~/.idle/config.json "harnesses"`);
-    if (!installed(all[harness][0])) refuse(`${harness} is not installed here (${all[harness][0]})`);
-    const by = `${role === 'build' ? 'builder' : 'reviewer'}-${runId.slice(2)}/${harness}`;
-    const worktree = resolve((await worktreeOf(s, task)) ?? workdir());
-    if (role === 'build') await move(s, task, 'claimed', { ttl: LAUNCH_TTL }, { ...ctx, by });
-    await s.update(task.id, { metadata: { ...(await load(s, task.id)).metadata, [RUN]: { role, by, harness, host: hostname(), expires: later() } } });
-    return { id: task.id, role, by, harness, worktree, prompt: `${PROMPTS[role](task, by, worktree)}\n\n${await brief(s, await load(s, task.id))}` };
-  });
-
-  const log = join(home(), 'runs', `${runId}.log`);
-  const git = spawnSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: job.worktree, encoding: 'utf8' });
-  const fill = { prompt: job.prompt, name: job.by, worktree: job.worktree, idle_home: home(), git_dir: git.status === 0 ? git.stdout.trim() : job.worktree, task: job.id };
-  const argv = all[job.harness].map((a) => String(a).replace(/\{(\w+)\}/g, (m, k) => (Object.hasOwn(fill, k) ? fill[k] : m)));
-  let fd;
-  const child = await new Promise((done) => {
-    const fail = (err) => done({ error: `could not start ${job.harness}: ${err.code ?? err.message} (${argv[0]})` });
-    try {
-      mkdirSync(join(home(), 'runs'), { recursive: true });
-      fd = openSync(log, 'a');
-      const c = spawn(argv[0], argv.slice(1), {
-        cwd: job.worktree, detached: true, stdio: ['ignore', fd, fd],
-        env: { ...process.env, IDLE_BY: job.by, IDLE_PROJECT: ctx.project, IDLE_PROJECT_DIR: job.worktree },
-      });
-      c.once('spawn', () => done(c));
-      c.once('error', fail);
-    } catch (err) { fail(err); }
-  });
-  if (fd !== undefined) closeSync(fd);
-  child.unref?.();
-  const result = await withStore(async (s) => {
-    const task = await load(s, job.id);
-    if (task.metadata?.[RUN]?.by !== job.by) return { launched: job.id, by: job.by, note: 'the task moved before the run was recorded', log };
-    const { [RUN]: run, ...meta } = task.metadata;
-    if (child.error) { // nothing started: give the claim or the review back, and count it
-      await s.update(task.id, job.role === 'build' ? { status: 'open', claimed_by: null, claim_expires: null, metadata: meta } : { metadata: meta });
-      await failed(s, task.id, child.error);
-      return null;
-    }
-    await s.update(task.id, { metadata: { ...meta, [RUN]: { ...run, pid: child.pid, log } } });
-    return { launched: job.id, role: job.role, by: job.by, harness: job.harness, pid: child.pid, worktree: job.worktree, log };
-  });
-  return result ?? refuse(child.error);
 }
 
 const CHECK_TIMEOUT_MS = Number(process.env.IDLE_CHECK_TIMEOUT_MS) || 15 * 60_000;
@@ -822,7 +676,7 @@ async function verify(submitted) {
 }
 
 // One call = one transaction. A task left in `submitted` is then verified by the
-// system itself, outside any transaction. tick and launch keep their own transactions.
+// system itself, outside any transaction. tick keeps its own transactions.
 export async function runOp(op, input, ctx) {
   if (op.standalone) return op.run(input, ctx);
   const result = await withStore((s) => op.run(s, input, ctx));

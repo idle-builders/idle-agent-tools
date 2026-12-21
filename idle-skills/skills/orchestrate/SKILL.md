@@ -113,9 +113,9 @@ and the brief lacks it, add it before you spawn.
 
 Tell every agent who it is, with a name no other agent in the work has — `builder-1/<model>`,
 `builder-2/<model>`, `reviewer-1/<model>`. The agent that built a piece never reviews it; when more than
-one harness is available, the reviewer runs in a different one than the builder. When the tracker can
-start sessions itself, dispatch through it, so the work is recorded where it runs and keeps moving when
-you are gone.
+one harness is available, the reviewer runs in a different one than the builder: every harness runs
+headless from its CLI, so another one is a shell command away. Keep track of the agents you started: one
+that stops without handing back leaves its piece undone, and only you will notice.
 
 Choose how the work runs:
 

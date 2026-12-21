@@ -58,33 +58,27 @@ maintainer less than today; consequential work cannot slip past them.
 ordinary `--meta` write cannot wipe them), anything else refused. Set by the lead in the interview, on
 the root and wherever a part is more consequential than its root. Unrated work behaves exactly as today.
 
-### 2. The gates — *one calculation, used by claim, close, settle, launch and tick*
+### 2. The gates — *one calculation, used by claim, close and settle*
 
-| | Plan gate — before a task is claimed or launched | Result gate — before it is done |
+| | Plan gate — before a task is claimed | Result gate — before it is done |
 |---|---|---|
 | **low** | none | reviewed by an agent other than the builder (a subagent is fine) |
-| **medium** | the plan approved by an agent other than the one who wrote it | approved by an agent other than the builder (`launch` prefers another harness when one is installed) |
+| **medium** | the plan approved by an agent other than the one who wrote it | approved by an agent other than the builder (another harness when there is one) |
 | **high** | the plan approved by the maintainer | an agent review, then the maintainer's approval after trying it |
 
 - **Which rating applies.** The plan gate uses the nearest relevance on the task's lineage; the approval
   of a plan covers every task under it. The result gate uses the task's own risk if set; a task that only
   inherits `high` gets the medium gate, and the human decides on the rated task itself — including a
   parent's `open → done`.
-- **Pushback.** A claim, launch or close that misses its gate is refused with what is missing, e.g.
+- **Pushback.** A claim or close that misses its gate is refused with what is missing, e.g.
   *"T-x is high risk: the maintainer approves the result — `idle approve T-x --result --ask` gives them
   a link"*. A close that only lacks human approval leaves a leaf `verified` or a parent `open`.
-- **tick** launches reviewers only while an agent review is missing; when only the maintainer's decision
-  remains it reports `needs: maintainer` and strikes nothing. For rated roots a satisfied plan gate
-  replaces `meta.approved` for `tick --launch`, and rated work runs with `review` off; unrated roots
-  still need `meta.approved` (or a human plan approval) and `review: true`.
+- Rated work is reviewed with `review` off; unrated work still needs `review: true`.
 - **Finishing.** When the last required result approval arrives, idle closes the work if its existing
-  conditions hold: a `verified` task, or an `open` parent whose children are all done. A `--result`
-  approval also ends the reviewer's reservation, so tick does not count a reviewer that approved and
-  exited as one that vanished.
+  conditions hold: a `verified` task, or an `open` parent whose children are all done.
 
 ### 3. `idle approve` — *one operation, CLI and MCP*
-`approve <id> --plan | --result [--note …]` records an agent's approval (who, and its harness when
-launched); refused for the plan's author on `--plan` and the builder on `--result`. `--reject` with a note
+`approve <id> --plan | --result [--note …]` records an agent's approval (who); refused for the plan's author on `--plan` and the builder on `--result`. `--reject` with a note
 sends a result back to open, or marks a plan rejected.
 
 With `--ask` it asks the maintainer: the `approve` tool carries an MCP App (`ui://idle/approve`), so the
@@ -105,13 +99,12 @@ approve the plan only when relevance is high (low and medium proceed, medium aft
 review); for high risk, write the cross-examination (how to try it, what to look for) and
 `approve --result --ask`. `/review` stays tracker-neutral: it records its verdict on a plan or a
 result the way the tracker's skill says. The idle skill's mapping table says how: `approve --plan` or
-`approve --result`, with `--reject` and a note to send it back. The launched reviewer's prompt says the
-same. The MCP server's instructions and the session-start hook (`session-start.mjs`) say `"review": true` is needed only for unrated work. The idle skill
+`approve --result`, with `--reject` and a note to send it back. The MCP server's instructions and the session-start hook (`session-start.mjs`) say `"review": true` is needed only for unrated work. The idle skill
 also gets the table, and that the record now checks reviews on rated work.
 
 ## Build first
 
-Gate calculation with table-driven tests (nine combinations, claim/launch/tick/close/settle, review on
+Gate calculation with table-driven tests (nine combinations, claim/close/settle, review on
 and off, parents) → `approve` and the card (shows, decides, a second click and a stale token
 are refused) → skills → a real click in each of the three apps.
 
