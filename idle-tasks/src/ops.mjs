@@ -4,7 +4,6 @@
 // ctx: { by, project }. A Refused error is an expected "no", not a crash.
 
 import { randomBytes } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
@@ -72,7 +71,7 @@ const RELEVANCE = 'idle:relevance'; // low | medium | high: who reviews the plan
 const RISK = 'idle:risk'; // low | medium | high: who reviews the result
 const PLAN_BY = 'idle:plan_by'; // who last wrote the goal or plan
 const VERDICTS = 'idle:verdicts'; // the current verdict on the plan and on the result
-const ASKING = 'idle:asking'; // the maintainer's open link: { token, stage, by, note }
+const ASKING = 'idle:asking'; // the maintainer's open question: { token, stage, by, note }
 const SYSTEM = [STAMP, ATTEMPT, SINCE, RUN, FAILURES, RELEVANCE, RISK, PLAN_BY, VERDICTS, ASKING, 'check_failures', 'review_bounces', 'reopens'];
 // A verdict, and an open link, hold only for what was judged: a new plan or a new result drops them.
 function unjudged(meta, stage) {
@@ -421,15 +420,25 @@ export const OPS = [
   },
   {
     name: 'approve', standalone: true, args: ['id'],
-    summary: 'Give a verdict on a plan (--plan) or a result (--result): approve it, or --reject it with a --note. On rated work this is how a review is recorded, and a result approval that completes the gate closes the work. --ask asks the maintainer instead: it returns a link to a one-shot page where they read what they are deciding and click Approve or Reject.',
+    summary: 'Give a verdict on a plan (--plan) or a result (--result): approve it, or --reject it with a --note. On rated work this is how a review is recorded, and a result approval that completes the gate closes the work. --ask asks the maintainer instead: over MCP the chat shows them a card with what they are deciding, and Approve and Reject.',
     flags: {
       plan: { type: 'bool', desc: 'the plan of the nearest rated task above (or this one)' },
       result: { type: 'bool', desc: 'the result: a verified task, or a parent with every child done' },
       reject: { type: 'bool', desc: 'send it back; say why in --note' },
       note: { type: 'string', desc: 'why; with --ask, what the maintainer should try and look for' },
-      ask: { type: 'bool', desc: 'ask the maintainer: returns a link to give them' },
+      ask: { type: 'bool', desc: 'ask the maintainer: a card in the chat, when called over MCP' },
     },
     run: (input, ctx) => approve(input, ctx),
+  },
+  {
+    name: 'verdict', appOnly: true, args: ['id'],
+    summary: "The maintainer's click on the card approve --ask shows. Only the card calls it: hidden from agents and the CLI.",
+    flags: {
+      token: { type: 'string', desc: 'the question the card shows' },
+      verdict: { type: 'string', desc: 'approve or reject' },
+      note: { type: 'string', desc: 'what the maintainer wrote' },
+    },
+    run: (s, input) => clicked(s, input.id, input.token, input.verdict, input.note?.trim() || undefined),
   },
   {
     name: 'tick', cliOnly: true, standalone: true,
@@ -524,37 +533,31 @@ async function approve(input, ctx) {
   return withStore((s) => decide(s, input.id, stage, { verdict: input.reject ? 'reject' : 'approve', by: ctx.by, note: input.note }));
 }
 
-// Ask the maintainer: a one-shot page on this machine, its link returned at once.
+// Ask the maintainer: the chat shows this call's result as a card, where they read what they are
+// deciding and click. A question holds until it is answered, asked again, or what it asks about changes.
 async function ask(id, stage, said, ctx) {
-  const token = randomBytes(16).toString('hex');
-  const target = await withStore(async (s) => {
+  return withStore(async (s) => {
     const task = await load(s, id);
     const t = stage === 'plan' ? (await nearest(s, task, RELEVANCE)) ?? task : task;
     if (stage === 'result') await judgeable(s, t);
+    const token = randomBytes(16).toString('hex');
     await s.update(t.id, { metadata: { ...t.metadata, [ASKING]: { token, stage, by: ctx.by, ...(said ? { note: said.slice(0, CAPS.plan) } : {}) } } });
-    return t.id;
+    const { task: now, note, interview } = await asked(s, t.id, token);
+    return {
+      asked: t.id, stage, note: 'the maintainer reads it on the card in the chat and clicks Approve or Reject: wait for them',
+      card: { id: t.id, token, stage, title: now.title, words: stage === 'plan' ? interview : now.consumer_scenario, goal: now.goal, plan: stage === 'plan' ? now.plan : undefined, from: ctx.by, note },
+    };
   });
-  const page = spawn(process.execPath, [fileURLToPath(new URL('./page.mjs', import.meta.url)), target, token], { detached: true, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, IDLE_PROJECT: ctx.project } });
-  const port = await new Promise((done) => {
-    page.stdout.once('data', (d) => done(Number(String(d).trim())));
-    page.once('exit', () => done(0));
-  });
-  page.stdout.destroy();
-  page.unref();
-  if (!port) refuse('could not start the approval page');
-  return { asked: target, stage, link: `http://127.0.0.1:${port}/${token}`, note: 'give the maintainer this link: they read and click Approve or Reject; it works once, for a day' };
 }
 
-// The page's two moves: what it shows, and what the click records. A link holds until it is used,
-// replaced, or what it asks about changes.
-export async function asked(s, id, token) {
+async function asked(s, id, token) {
   const task = await load(s, id);
   const a = task.metadata?.[ASKING];
-  if (a?.token !== token) refuse('this link was used, replaced, or what it asked about changed — ask again');
+  if (!token || a?.token !== token) refuse('this question was answered, asked again, or what it asked about changed — ask again');
   return { task, ...a, interview: [...await s.lineage(id)].reverse().find((t) => t.interview)?.interview };
 }
 
-export async function clicked(s, id, token, verdict, said) {
+async function clicked(s, id, token, verdict, said) {
   const { stage } = await asked(s, id, token);
   return decide(s, id, stage, { verdict: verdict === 'approve' ? 'approve' : 'reject', by: 'maintainer', human: true, note: said });
 }

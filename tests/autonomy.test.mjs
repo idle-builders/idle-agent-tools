@@ -8,6 +8,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
+import { mcp } from './mcp.mjs';
 
 const bin = resolve(new URL('..', import.meta.url).pathname, 'idle-tasks/bin/idle.mjs');
 const homes = [];
@@ -51,7 +52,14 @@ function sandbox(config = () => ({})) {
   const create = (title, ...args) => task('--title', title, '--confirm', ...args).json.id;
   const seen = () => { try { return readFileSync(env.FAKE_SEEN, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
   const until = async (fn, ms = 20_000) => { const end = Date.now() + ms; while (Date.now() < end) { const v = fn(); if (v) return v; await wait(300); } return fn(); };
-  return { env, repo, git, run, task, create, seen, until };
+  // The maintainer at the card: the click goes over MCP to the tool only the card may call.
+  const click = async (card, verdict, note) => {
+    const { ask, close } = mcp(bin, env);
+    const { result } = await ask('tools/call', { name: 'verdict', arguments: { id: card.id, token: card.token, verdict, note } });
+    await close();
+    return result.isError ? { refused: result.content[0].text } : JSON.parse(result.content[0].text);
+  };
+  return { env, repo, git, run, task, create, seen, until, click };
 }
 
 test('launch starts each of claude, codex and agy with the brief, in the worktree, as its own run', async () => {
@@ -101,7 +109,7 @@ test('tick frees a run that ended without handing back, retries it, and stops it
 // ── Review depth by relevance and risk ────────────────────────────────────────────────────────
 
 test('the plan gate: medium needs another agent, high needs the maintainer, and an edit asks again', async () => {
-  const { repo, task, create, run } = sandbox();
+  const { repo, task, create, run, click } = sandbox();
   const root = create('Plan gate', '--meta', JSON.stringify({ worktree: repo }));
   task('--id', root, '--relevance', 'medium', '--plan', 'Do it the boring way', '--by', 'lead');
   const part = create('A part', '--parent', root, '--goal', 'x');
@@ -121,25 +129,22 @@ test('the plan gate: medium needs another agent, high needs the maintainer, and 
   task('--id', root, '--relevance', 'high');
   run('approve', root, '--plan', '--by', 'critic');
   assert.match(task('--id', part, '--status', 'claimed', '--by', 'bob').err, /high relevance: the maintainer approves its plan/);
-  const { link } = run('approve', root, '--plan', '--ask').json;
-  const page = await (await fetch(link)).text();
-  assert.match(page, /Approve the plan\?/);
-  assert.match(page, /Do it another way/, 'the page shows what is being decided');
-  const click = await fetch(link, { method: 'POST', body: new URLSearchParams({ verdict: 'approve' }) });
-  assert.match(await click.text(), /Approved/);
+  const asked = run('approve', root, '--plan', '--ask').json.card;
+  assert.deepEqual([asked.stage, asked.plan], ['plan', 'Do it another way'], 'the card shows what is being decided');
+  assert.equal((await click(asked, 'approve')).verdict, 'approve');
   assert.equal(task('--id', part, '--status', 'claimed', '--by', 'bob').json.status, 'claimed', 'one approval covers the work under it');
   task('--id', root, '--plan', 'Yet another way', '--by', 'lead');
   assert.match(task('--id', part, '--status', 'submitted', '--by', 'bob').err, /maintainer approves its plan/, 'a plan changed under a claim is approved again first');
-  await fetch(run('approve', root, '--plan', '--ask').json.link, { method: 'POST', body: new URLSearchParams({ verdict: 'approve' }) });
+  await click(run('approve', root, '--plan', '--ask').json.card, 'approve');
   assert.equal(task('--id', part, '--status', 'submitted', '--by', 'bob').json.status, 'verified');
   task('--id', root, '--goal', 'Something else now', '--by', 'lead');
   assert.match(run('approve', part, '--result', '--by', 'critic').err, /maintainer approves its plan/, 'and so is a plan changed before its result is judged');
   assert.ok(!run('tick').json.needs.some((n) => n.id === part), 'meanwhile no reviewer is sent to the work under it');
-  assert.equal((await fetch(link, { method: 'POST', body: new URLSearchParams({ verdict: 'approve' }) }).catch(() => ({ status: 0 }))).status !== 200, true, 'the link works once');
+  assert.match((await click(asked, 'approve')).refused, /answered/, 'a card is answered once');
 });
 
 test('the result gate: low and medium need another agent, high needs the maintainer', async () => {
-  const { repo, task, create, run } = sandbox(); // review off: rated work still waits
+  const { repo, task, create, run, click } = sandbox(); // review off: rated work still waits
   const root = create('Result gate', '--meta', JSON.stringify({ worktree: repo }));
   const leaf = (risk, name) => {
     const t = create(name, '--parent', root, '--goal', 'x', '--scope', name);
@@ -161,11 +166,9 @@ test('the result gate: low and medium need another agent, high needs the maintai
   const high = leaf('high', 'high-work');
   assert.equal(run('approve', high, '--result', '--by', 'reviewer').json.status, 'verified', 'an agent review is not enough');
   assert.deepEqual(run('tick').json.needs.filter((n) => n.id === high).map((n) => n.needs), ['maintainer']);
-  const { link } = run('approve', high, '--result', '--ask', '--note', 'Open the app and try the export').json;
-  const page = await (await fetch(link)).text();
-  assert.match(page, /Approve the result\?/);
-  assert.match(page, /Open the app and try the export/, 'with the steps to try it');
-  await fetch(link, { method: 'POST', body: new URLSearchParams({ verdict: 'reject', note: 'the export is empty' }) });
+  const asked = run('approve', high, '--result', '--ask', '--note', 'Open the app and try the export').json.card;
+  assert.deepEqual([asked.stage, asked.note], ['result', 'Open the app and try the export'], 'with the steps to try it');
+  await click(asked, 'reject', 'the export is empty');
   const back = run('show', high).json.task;
   assert.equal(back.status, 'open');
   assert.match(back.verdict, /the maintainer sent the result back: the export is empty/);
@@ -176,19 +179,19 @@ test('the result gate: low and medium need another agent, high needs the maintai
   assert.equal(run('show', high).json.task.metadata['idle:verdicts'], undefined);
 
   // A high-risk parent: its part closes on an agent review; the parent waits for the maintainer, and
-  // reworking a part under an open link makes the link stale.
+  // reworking a part under an open question makes the question stale.
   const parent = create('Deliverable', '--parent', root, '--goal', 'x', '--risk', 'high');
   const part = create('Its part', '--parent', parent, '--goal', 'x', '--scope', 'part');
   task('--id', part, '--status', 'claimed', '--by', 'builder');
   task('--id', part, '--status', 'submitted', '--by', 'builder');
   assert.equal(run('approve', part, '--result', '--by', 'reviewer').json.status, 'done', 'a part of high-risk work needs an agent review');
-  const stale = run('approve', parent, '--result', '--ask').json.link;
+  const stale = run('approve', parent, '--result', '--ask').json.card;
   task('--id', part, '--status', 'open', '--verdict', 'one more case', '--by', 'maintainer');
   task('--id', part, '--status', 'claimed', '--by', 'builder');
   task('--id', part, '--status', 'submitted', '--by', 'builder');
   run('approve', part, '--result', '--by', 'reviewer');
-  assert.equal((await fetch(stale, { method: 'POST', body: new URLSearchParams({ verdict: 'approve' }) })).status, 409, 'a link about a result that changed is refused');
-  await fetch(run('approve', parent, '--result', '--ask').json.link, { method: 'POST', body: new URLSearchParams({ verdict: 'approve' }) });
+  assert.match((await click(stale, 'approve')).refused, /changed/, 'a card about a result that changed is refused');
+  await click(run('approve', parent, '--result', '--ask').json.card, 'approve');
   assert.equal(run('show', parent).json.task.status, 'done');
   create('A late case', '--parent', part, '--goal', 'x');
   assert.deepEqual([part, parent].map((t) => run('show', t).json.task.status), ['open', 'open'], 'work added under finished work opens it again, up the tree');

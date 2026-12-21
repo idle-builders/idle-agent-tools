@@ -31,7 +31,7 @@ On who rates:
 How much a human is involved follows what is at stake, at both ends of the work: **relevance** decides
 who reviews the **plan** before work starts, **risk** decides who reviews the **result** before it is
 done. The record enforces it and pushes back with what is missing. A human review is one click on a
-link, which works in Claude desktop, Codex desktop, T3 Code and a terminal alike. Routine work needs the
+card in the chat (an MCP App) — see the end of [approve-hosts.md](approve-hosts.md) for where it shows. Routine work needs the
 maintainer less than today; consequential work cannot slip past them.
 
 ## What round 1 changed
@@ -87,13 +87,12 @@ the root and wherever a part is more consequential than its root. Unrated work b
 launched); refused for the plan's author on `--plan` and the builder on `--result`. `--reject` with a note
 sends a result back to open, or marks a plan rejected.
 
-With `--ask` it asks the maintainer: idle starts a one-shot page on `127.0.0.1` with a random token,
-detached from the call, and returns its link at once. The page shows what is being decided — for a plan:
-the goal, the plan and the maintainer's interview words; for a result: how it is used, the steps to try
-it that the lead wrote (`--note`), what changed, the checks and the agent review — with **Approve** and
-**Reject** and a comment box. A click records `{ stage, by: maintainer, human: true, via: page, note }`;
-the page then closes and the process exits (also after a day unanswered). Localhost only: a session on
-another machine prints a link the maintainer's browser cannot reach — a stated limit.
+With `--ask` it asks the maintainer: the `approve` tool carries an MCP App (`ui://idle/approve`), so the
+chat shows its result as a card — for a plan: the goal, the plan and the maintainer's interview words;
+for a result: how it is used and the steps to try it that the lead wrote (`--note`) — with **Approve**,
+**Reject** and a comment box. A click calls `verdict`, a tool visible only to the card (`visibility:
+["app"]`), with the question's one-time token, and records `{ stage, by: maintainer, human: true, note }`.
+A host that does not render MCP Apps shows the tool's text only — a stated limit.
 
 Approvals live in `meta['idle:approvals']`, bound to what they saw: a plan approval to the goal and
 plan text; a leaf's result approval to its submission attempt and checked commit (gone when it is
@@ -113,7 +112,7 @@ also gets the table, and that the record now checks reviews on rated work.
 ## Build first
 
 Gate calculation with table-driven tests (nine combinations, claim/launch/tick/close/settle, review on
-and off, parents) → `approve` and the page (GET shows, POST decides, a second POST and an expired token
+and off, parents) → `approve` and the card (shows, decides, a second click and a stale token
 are refused) → skills → a real click in each of the three apps.
 
 ## Not proposed

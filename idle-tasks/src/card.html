@@ -1,0 +1,76 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; padding: 12px 14px; font: 14px/1.5 var(--font-sans, system-ui, sans-serif); color: var(--color-text-primary, CanvasText); background: transparent; }
+  h1 { font-size: 15px; margin: 0 0 2px; }
+  h2 { font-size: 12px; font-weight: 600; margin: 12px 0 2px; color: var(--color-text-secondary, GrayText); }
+  p, pre { margin: 0; white-space: pre-wrap; font: inherit; }
+  .muted { color: var(--color-text-secondary, GrayText); }
+  textarea { box-sizing: border-box; width: 100%; min-height: 3.2em; margin-top: 12px; padding: 6px 8px; font: inherit; color: inherit; background: transparent; border: 1px solid var(--color-border-primary, GrayText); border-radius: 6px; }
+  button { font: inherit; margin: 8px 8px 0 0; padding: 6px 18px; border-radius: 6px; border: 1px solid var(--color-border-primary, GrayText); background: transparent; color: inherit; cursor: pointer; }
+  button.yes { background: var(--color-text-primary, CanvasText); color: var(--color-background-primary, Canvas); }
+  button:disabled { opacity: .5; cursor: default; }
+</style></head>
+<body><p class="muted" id="card">Waiting for idle…</p>
+<script>
+// An MCP App without the SDK: JSON-RPC over postMessage with the host (MCP Apps spec 2026-01-26).
+const root = document.getElementById('card');
+const waiting = new Map();
+let last = 0;
+const send = (m) => parent.postMessage({ jsonrpc: '2.0', ...m }, '*');
+const request = (method, params) => new Promise((ok, fail) => { const id = ++last; waiting.set(id, { ok, fail }); send({ id, method, params }); });
+
+addEventListener('message', ({ source, data: m }) => {
+  if (source !== parent || m?.jsonrpc !== '2.0') return;
+  if (m.method === undefined && waiting.has(m.id)) {
+    const { ok, fail } = waiting.get(m.id); waiting.delete(m.id);
+    return m.error ? fail(new Error(m.error.message)) : ok(m.result);
+  }
+  if (m.method === 'ui/notifications/tool-result') show(m.params);
+  else if (m.id !== undefined && m.method) send({ id: m.id, result: {} }); // ping, teardown: nothing to keep
+});
+
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+const said = (r) => r?.content?.find((c) => c.type === 'text')?.text ?? '';
+const parse = (t) => { try { return JSON.parse(t); } catch { return null; } };
+const done = (r) => `${r.verdict === 'approve' ? 'Approved' : 'Sent back'}: the ${r.stage} of ${r.id}, now ${r.status}.`;
+
+function show(result) {
+  const c = result?.structuredContent?.card;
+  if (!c) {
+    const r = parse(said(result));
+    return root.replaceChildren(el('p', r?.verdict ? done(r) : said(result), 'muted'));
+  }
+  const parts = [el('h1', `Approve the ${c.stage}?`), el('p', `${c.id} — ${c.title}`, 'muted')];
+  const block = (title, body) => { if (String(body ?? '').trim()) parts.push(el('h2', title), el('pre', String(body).trim())); };
+  block(c.stage === 'plan' ? 'Your words' : 'How it is used', c.words);
+  block('Goal', c.goal);
+  block('Plan', c.plan);
+  block(`${c.stage === 'plan' ? 'Note' : 'What to try'} — from ${c.from}`, c.note);
+  const note = el('textarea'); note.placeholder = 'Optional: why, or what is still wrong';
+  const yes = el('button', 'Approve', 'yes'); const no = el('button', 'Reject');
+  const answer = el('p');
+  const click = async (verdict) => {
+    yes.disabled = no.disabled = true;
+    try {
+      const r = await request('tools/call', { name: 'verdict', arguments: { id: c.id, token: c.token, verdict, note: note.value } });
+      if (r?.isError) throw new Error(said(r).replace(/^refused: /, ''));
+      root.replaceChildren(parts[0], parts[1], el('p', done(parse(said(r)) ?? {})));
+    } catch (err) {
+      answer.textContent = err.message; yes.disabled = no.disabled = false;
+    }
+  };
+  yes.onclick = () => click('approve'); no.onclick = () => click('reject');
+  root.replaceChildren(...parts, note, yes, no, answer);
+}
+
+new ResizeObserver(() => send({ method: 'ui/notifications/size-changed', params: { width: document.documentElement.scrollWidth, height: document.documentElement.scrollHeight } })).observe(document.documentElement);
+
+request('ui/initialize', { appInfo: { name: 'idle', version: '1' }, appCapabilities: {}, protocolVersion: '2026-01-26' }).then((r) => {
+  const ctx = r?.hostContext ?? {};
+  for (const [k, v] of Object.entries(ctx.styles?.variables ?? {})) if (v) document.documentElement.style.setProperty(k, v);
+  if (ctx.theme) document.documentElement.style.colorScheme = ctx.theme;
+  send({ method: 'ui/notifications/initialized', params: {} });
+});
+</script></body></html>

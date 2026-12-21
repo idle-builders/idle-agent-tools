@@ -21,7 +21,8 @@ if (!resolvable('@electric-sql/pglite') && !existsSync(join(ROOT, 'node_modules'
   if (install.status !== 0) { process.stderr.write('idle: npm install failed\n'); process.exit(2); }
 }
 
-const { OPS, Refused, runOp } = await import('../src/ops.mjs');
+const { OPS: ALL, Refused, runOp } = await import('../src/ops.mjs');
+const OPS = ALL.filter((o) => !o.appOnly); // the card's own operation is not the CLI's
 const { context } = await import('../src/context.mjs');
 
 function help(op) {

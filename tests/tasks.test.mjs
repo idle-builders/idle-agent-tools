@@ -2,11 +2,12 @@
 // Set IDLE_TEST_DATABASE_URL to run the same journey against a Postgres.
 
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
+import { mcp } from './mcp.mjs';
 
 const bin = resolve(new URL('..', import.meta.url).pathname, 'idle-tasks/bin/idle.mjs');
 
@@ -86,39 +87,19 @@ test('refusals', () => {
   assert.match(task('--id', b, '--status', 'claimed', '--ttl', 'soon', '--by', 'bob').err, /--ttl must be a number/);
 });
 
-// A harness talking to the MCP server over stdio. Notifications the server sends land in `notices`.
-function mcp(env, cwd) {
-  const server = spawn(process.execPath, [bin, 'mcp'], { env, cwd, stdio: ['pipe', 'pipe', 'inherit'] });
-  const replies = new Map();
-  const notices = [];
-  let buffer = '';
-  server.stdout.on('data', (chunk) => {
-    buffer += chunk;
-    for (let at; (at = buffer.indexOf('\n')) >= 0; buffer = buffer.slice(at + 1)) {
-      const message = JSON.parse(buffer.slice(0, at));
-      if (message.id === undefined || !replies.has(message.id)) notices.push(message);
-      replies.get(message.id)?.(message);
-    }
-  });
-  let next = 0;
-  const write = (message) => server.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
-  const ask = (method, params) => new Promise((done) => {
-    const id = ++next;
-    replies.set(id, done);
-    write({ id, method, params });
-  });
-  const close = () => { server.stdin.end(); return new Promise((done) => server.on('exit', done)); };
-  return { ask, write, notices, close };
-}
-
 test('the same operations over MCP', async () => {
   const { env } = sandbox();
-  const { ask, close } = mcp(env);
+  const { ask, close } = mcp(bin, env);
 
   const hello = await ask('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test-harness', version: '0' } });
   assert.equal(hello.result.serverInfo.name, 'idle');
   const { tools } = (await ask('tools/list')).result;
-  assert.deepEqual(tools.map((t) => t.name), ['task', 'memory', 'show', 'list', 'approve']);
+  assert.deepEqual(tools.map((t) => t.name), ['task', 'memory', 'show', 'list', 'approve', 'verdict']);
+  const ui = Object.fromEntries(tools.map((t) => [t.name, t._meta?.ui]));
+  assert.deepEqual([ui.approve, ui.verdict], [{ resourceUri: 'ui://idle/approve' }, { resourceUri: 'ui://idle/approve', visibility: ['app'] }], 'approve shows the card; only the card calls verdict');
+  const [page] = (await ask('resources/read', { uri: 'ui://idle/approve' })).result.contents;
+  assert.equal(page.mimeType, 'text/html;profile=mcp-app');
+  assert.match(page.text, /ui\/initialize/);
 
   const made = await ask('tools/call', { name: 'task', arguments: { title: 'A task dropped over MCP' } });
   const id = JSON.parse(made.result.content[0].text).id;

@@ -20,9 +20,16 @@ const TYPES = {
   json: { type: 'object' },
 };
 
+// The maintainer's approval card (MCP Apps): the chat shows approve's result with it, and only the
+// card may call verdict — the host keeps app-only tools from the agent.
+const CARD = 'ui://idle/approve';
+const MIME = 'text/html;profile=mcp-app';
+const card = readFileSync(new URL('./card.html', import.meta.url), 'utf8');
+
 const tools = OPS.filter((op) => !op.cliOnly).map((op) => ({
   name: op.name,
   description: op.summary,
+  ...(op.name === 'approve' || op.appOnly ? { _meta: { ui: { resourceUri: CARD, ...(op.appOnly ? { visibility: ['app'] } : {}) } } } : {}),
   inputSchema: {
     type: 'object',
     properties: {
@@ -59,6 +66,7 @@ export function serve() {
     if (!inRepository()) return text(`refused: not inside a repository (${workdir()}) — the record of work is served only to sessions in a repository`, true);
     try {
       const result = await runOp(op, input, context(input, `${client}/${session}`));
+      if (result?.card) return { ...text(JSON.stringify({ ...result, card: undefined }, null, 2)), structuredContent: result };
       return text(typeof result === 'string' ? result : JSON.stringify(result, null, 2));
     } catch (err) {
       if (err instanceof Refused) return text(`refused: ${err.message}`, true);
@@ -101,13 +109,16 @@ export function serve() {
     if (method === 'initialize') {
       client = params?.clientInfo?.name ?? client;
       roots = !!params?.capabilities?.roots;
-      send({ id, result: { protocolVersion: params?.protocolVersion ?? '2025-06-18', capabilities: { tools: { listChanged: true } }, serverInfo: { name: 'idle', version: '1.0.1' }, instructions: instructions() } });
+      send({ id, result: { protocolVersion: params?.protocolVersion ?? '2025-06-18', capabilities: { tools: { listChanged: true }, resources: {} }, serverInfo: { name: 'idle', version: '1.0.1' }, instructions: instructions() } });
     } else if (method === 'ping') send({ id, result: {} });
     else if (method === 'tools/list') {
       hidden = !inRepository();
       send({ id, result: { tools: hidden ? [] : tools } });
     }
     else if (method === 'tools/call') send({ id, result: await call(params) });
+    else if (method === 'resources/list') send({ id, result: { resources: [{ uri: CARD, name: 'approve', description: "The maintainer's approval card", mimeType: MIME }] } });
+    else if (method === 'resources/read' && params?.uri === CARD) send({ id, result: { contents: [{ uri: CARD, mimeType: MIME, text: card }] } });
+    else if (method === 'resources/read') send({ id, error: { code: -32002, message: `resource not found: ${params?.uri}` } });
     else send({ id, error: { code: -32601, message: `method not found: ${method}` } });
   }
 }

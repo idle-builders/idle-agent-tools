@@ -73,7 +73,7 @@ when the session has them.
 | `task` | Create or update. Without `id` it creates — after searching: if similar live tasks exist it returns them instead, and `confirm` creates anyway. With `id` it changes fields, moves the task with `status`, appends `feedback`, `verdict`, or `outcome`. |
 | `memory` | Create or update, the same way (`--kind decision\|assumption\|taste\|retro`, `--summary`, `--details`, `--rejected`; omit `--task` for standing project-wide memory). `superseded-by` retires one. |
 | `show` | One task or memory. `brief`: what a worker starts from. `state`: the whole tree it belongs to — what needs attention, feedback, tree, ready, claims, recently done, project memory, decisions & assumptions, retro, outcome. |
-| `approve` | A verdict on a plan (`plan`) or a result (`result`): approve, or `reject` with a `note`. On rated work this is how a review is recorded; a result approval that completes the gate closes the work. `ask` asks the maintainer instead and returns a link to a one-shot page where they click Approve or Reject. |
+| `approve` | A verdict on a plan (`plan`) or a result (`result`): approve, or `reject` with a `note`. On rated work this is how a review is recorded; a result approval that completes the gate closes the work. `ask` asks the maintainer instead: the chat shows them a card where they click Approve or Reject. |
 | `list` | Root tasks of this project; with `root` one of them as a tree; with `ready` what can be claimed; with `memories` project-wide memory (or with `root` a tree's memories, with `all` or `kind` memories across the project); with `search` matching tasks, outcomes and memories across the project. |
 
 `idle help <operation>` lists every input.
@@ -111,7 +111,7 @@ reviewed. This is where their pieces live:
 | the worktree and the commit it was cut from | the root's `meta: {"worktree": …, "since": …}` |
 | relevance and risk | `task --relevance low\|medium\|high --risk low\|medium\|high` on the root, and on any part more consequential than its root |
 | a review of the plan | `approve <root> --plan` by an agent other than its author (`--reject --note` to send it back) |
-| the maintainer's approval of the plan or the result | `approve <id> --plan --ask` or `--result --ask`: give them the link it returns |
+| the maintainer's approval of the plan or the result | `approve <id> --plan --ask` or `--result --ask`, as the MCP tool: the chat shows them a card |
 | dispatching a builder or a reviewer | `idle launch <id>` — a reviewer in another harness than the builder |
 | counts of failed checks, bounced reviews, failures in a row | Attempts in `show --state` |
 | where the work stands | `show --state` |
@@ -172,10 +172,10 @@ holds for what it judged: a new goal or plan, or a new submission, asks again, a
 an approval. Unrated work is not gated: it behaves as it always did. Rated work is reviewed whether
 `review` is on or off.
 
-The maintainer approves with a click: `approve <id> --result --ask` returns a link to a page on this
-machine showing what they are deciding — for a result, how it is used and the steps to try it (pass them
-in `--note`). One click records it; the link works once, for a day, and not after what it asks about
-changes.
+The maintainer approves with a click: call the `approve` MCP tool with `ask` (not the CLI — only a tool
+call shows a card) and the chat shows them a card with what they are deciding — for a result, how it is
+used and the steps to try it (pass them in `note`). Then wait: their click records it, through a tool only
+the card can call. A card works once, and not after what it asks about changes.
 
 ## Unattended
 
