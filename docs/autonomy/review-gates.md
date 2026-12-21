@@ -1,6 +1,6 @@
 # Proposal: review depth by risk and relevance, and a click to approve
 
-*v3.1, 21 December 2026 — v3 plus Astra's round-3 wording fix (parents stay open); every round-2 objection taken ([gates2-astra.md](gates2-astra.md), [gates2-neon.md](gates2-neon.md)). v1 by claude/opus-5.5; cross-examined in round 1 by codex/gpt-6.3-astra
+*v3.2, 21 December 2026 — v3 plus the round-3 fixes: parents stay open (Astra), the session-start hook too (Neon); every round-2 objection taken ([gates2-astra.md](gates2-astra.md), [gates2-neon.md](gates2-neon.md)). v1 by claude/opus-5.5; cross-examined in round 1 by codex/gpt-6.3-astra
 ([gates1-astra.md](gates1-astra.md)) and agy/gemini-4-neon-high ([gates1-neon.md](gates1-neon.md)).
 Host research in [approve-hosts.md](approve-hosts.md).*
 
@@ -107,7 +107,7 @@ review); for high risk, write the cross-examination (how to try it, what to look
 `approve --result --ask`. `/review` stays tracker-neutral: it records its verdict on a plan or a
 result the way the tracker's skill says. The idle skill's mapping table says how: `approve --plan` or
 `approve --result`, with `--reject` and a note to send it back. The launched reviewer's prompt says the
-same. The MCP server's instructions say `"review": true` is needed only for unrated work. The idle skill
+same. The MCP server's instructions and the session-start hook (`session-start.mjs`) say `"review": true` is needed only for unrated work. The idle skill
 also gets the table, and that the record now checks reviews on rated work.
 
 ## Build first
