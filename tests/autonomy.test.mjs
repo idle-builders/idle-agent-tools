@@ -132,6 +132,10 @@ test('the plan gate: medium needs another agent, high needs the maintainer, and 
   assert.equal(task('--id', part, '--status', 'claimed', '--by', 'bob').json.status, 'claimed', 'one approval covers the work under it');
   task('--id', root, '--plan', 'Yet another way', '--by', 'lead');
   assert.match(task('--id', part, '--status', 'submitted', '--by', 'bob').err, /maintainer approves its plan/, 'a plan changed under a claim is approved again first');
+  await fetch(run('approve', root, '--plan', '--ask').json.link, { method: 'POST', body: new URLSearchParams({ verdict: 'approve' }) });
+  assert.equal(task('--id', part, '--status', 'submitted', '--by', 'bob').json.status, 'verified');
+  task('--id', root, '--goal', 'Something else now', '--by', 'lead');
+  assert.match(run('approve', part, '--result', '--by', 'critic').err, /maintainer approves its plan/, 'and so is a plan changed before its result is judged');
   assert.equal((await fetch(link, { method: 'POST', body: new URLSearchParams({ verdict: 'approve' }) }).catch(() => ({ status: 0 }))).status !== 200, true, 'the link works once');
 });
 
@@ -181,7 +185,12 @@ test('the result gate: low and medium need another agent, high needs the maintai
   assert.equal(run('approve', part, '--result', '--by', 'reviewer').json.status, 'done', 'a part of high-risk work needs an agent review');
   const stale = run('approve', parent, '--result', '--ask').json.link;
   task('--id', part, '--status', 'open', '--verdict', 'one more case', '--by', 'maintainer');
+  task('--id', part, '--status', 'claimed', '--by', 'builder');
+  task('--id', part, '--status', 'submitted', '--by', 'builder');
+  run('approve', part, '--result', '--by', 'reviewer');
   assert.equal((await fetch(stale, { method: 'POST', body: new URLSearchParams({ verdict: 'approve' }) })).status, 409, 'a link about a result that changed is refused');
+  create('A late case', '--parent', part, '--goal', 'x');
+  assert.deepEqual([part, parent].map((t) => run('show', t).json.task.status), ['open', 'open'], 'work added under finished work opens it again, up the tree');
 });
 
 test('tick --launch runs rated work by its gates, one run at a time: plan review, build, result review', async () => {

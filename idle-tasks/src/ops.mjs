@@ -289,7 +289,7 @@ export const OPS = [
         meta = { ...meta, [key === 'risk' ? RISK : RELEVANCE]: input[key] };
       }
       // A new goal or plan is a new plan: what was said about the old one no longer holds.
-      if (input.goal !== undefined || input.plan !== undefined) meta = { ...unjudged(meta, 'plan'), [PLAN_BY]: ctx.by };
+      if (input.goal !== undefined || input.plan !== undefined) meta = { ...unjudged(unjudged(meta, 'plan'), 'result'), [PLAN_BY]: ctx.by };
       if (meta !== was) await s.update(taskId, { metadata: meta });
       for (const field of ['feedback', 'verdict', 'outcome']) if (input[field]) await append(s, taskId, field, input[field], ctx.by);
       if (input.id && input.status) {
@@ -489,12 +489,15 @@ async function judgeable(s, t) {
   const kids = await s.children(t.id);
   const ok = kids.length ? t.status === 'open' && kids.every((c) => ['done', 'archived'].includes(c.status)) : t.status === 'verified';
   if (!ok) refuse(`${t.id} is ${t.status}: its result is judged once it is ${kids.length ? 'open with every child done' : 'verified'}`);
+  const plan = await planNeeds(s, t); // a result is judged under an approved plan
+  if (plan) refuse(plan.why);
 }
 
-// What changes under a parent changes its result: verdicts on it, and links asking about it, no longer hold.
+// What changes under a parent changes its result: a finished one opens again, and verdicts on it, and
+// links asking about it, no longer hold.
 async function rejudge(s, parentId) {
   for (const t of parentId ? await s.lineage(parentId) : []) {
-    if (t.metadata?.[VERDICTS]?.result || t.metadata?.[ASKING]?.stage === 'result') await s.update(t.id, { metadata: unjudged(t.metadata, 'result') });
+    await s.update(t.id, { ...(t.status === 'done' ? { status: 'open' } : {}), metadata: unjudged(t.metadata, 'result') });
   }
 }
 
@@ -707,20 +710,24 @@ async function launch(input, ctx, { bounded = false } = {}) {
   });
 
   const log = join(home(), 'runs', `${runId}.log`);
-  mkdirSync(join(home(), 'runs'), { recursive: true });
   const git = spawnSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: job.worktree, encoding: 'utf8' });
   const fill = { prompt: job.prompt, name: job.by, worktree: job.worktree, idle_home: home(), git_dir: git.status === 0 ? git.stdout.trim() : job.worktree, task: job.id };
   const argv = all[job.harness].map((a) => String(a).replace(/\{(\w+)\}/g, (m, k) => (Object.hasOwn(fill, k) ? fill[k] : m)));
-  const fd = openSync(log, 'a');
+  let fd;
   const child = await new Promise((done) => {
-    const c = spawn(argv[0], argv.slice(1), {
-      cwd: job.worktree, detached: true, stdio: ['ignore', fd, fd],
-      env: { ...process.env, IDLE_BY: job.by, IDLE_PROJECT: ctx.project, IDLE_PROJECT_DIR: job.worktree },
-    });
-    c.once('spawn', () => done(c));
-    c.once('error', (err) => done({ error: `could not start ${job.harness}: ${err.code ?? err.message} (${argv[0]})` }));
+    const fail = (err) => done({ error: `could not start ${job.harness}: ${err.code ?? err.message} (${argv[0]})` });
+    try {
+      mkdirSync(join(home(), 'runs'), { recursive: true });
+      fd = openSync(log, 'a');
+      const c = spawn(argv[0], argv.slice(1), {
+        cwd: job.worktree, detached: true, stdio: ['ignore', fd, fd],
+        env: { ...process.env, IDLE_BY: job.by, IDLE_PROJECT: ctx.project, IDLE_PROJECT_DIR: job.worktree },
+      });
+      c.once('spawn', () => done(c));
+      c.once('error', fail);
+    } catch (err) { fail(err); }
   });
-  closeSync(fd);
+  if (fd !== undefined) closeSync(fd);
   child.unref?.();
   const result = await withStore(async (s) => {
     const task = await load(s, job.id);
