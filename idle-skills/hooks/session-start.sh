@@ -6,7 +6,7 @@
 # @lore: Codex 0.142.5 — SessionStart hook stdout marked failed, any JSON shape; keep codex output empty
 fmt="${1:-claude}"
 
-MSG_JSON='idle-skills is active.\n\n- Large or non-trivial changes: run them through /orchestrate, which works out\n  what is wanted and plans it with the user. Don'\''t freelance big changes.\n- Conceptual questions (what a thing IS or should be): resolve them\n  interactively with the user - don'\''t settle load-bearing meaning alone.\n- Structured work runs through /orchestrate: you are the lead. You interview, plan\n  and dispatch; fresh agents you spawn do the building and the reviewing.'
+MSG_JSON='idle-skills is active.\n\n- Large or non-trivial changes: run them through /orchestrate, which works out\n  what is wanted and plans it with the user. Don'\''t freelance big changes.\n- Conceptual questions (what a thing IS or should be): resolve them\n  interactively with the user - don'\''t settle load-bearing meaning alone.\n- Structured work runs through /orchestrate: you are the lead. You interview and\n  plan, build small work yourself or spawn agents for it; a fresh agent reviews.'
 
 case "$fmt" in
   cursor)  printf '{"additional_context":"%s"}\n' "$MSG_JSON" ;;

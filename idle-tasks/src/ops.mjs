@@ -311,7 +311,7 @@ export const OPS = [
       summary: { type: 'string', desc: 'one line: what was decided, assumed, preferred, or observed' },
       details: { type: 'string', desc: 'rationale, evidence, mechanism, or what breaks if an assumption is false' },
       rejected: { type: 'list', desc: 'alternative that was rejected; repeatable' },
-      task: { type: 'string', desc: 'where it was recorded, on create; omit to record standing project-wide memory' },
+      task: { type: 'string', desc: 'where it was recorded, on create; omit only for a lasting project-wide fact or preference; how to split work goes in task feedback' },
       bind: { type: 'list', desc: 'task id bound by this memory; repeatable (the task a decision, assumption, or taste was made on always is)' },
       'superseded-by': { type: 'string', desc: 'the memory that replaces this one' },
       confirm: { type: 'bool', desc: 'record even when similar active memories exist' },

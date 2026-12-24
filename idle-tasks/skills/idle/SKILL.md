@@ -60,7 +60,8 @@ proposed → open → claimed → submitted → verified → done
   done. Either way the task is stamped with what ran and on which commit, or that nothing ran; only the
   system writes the stamp. `+dirty` means uncommitted work was checked, not just the commit.
   Checks that could not run — a timeout, a check that could not start, a recorded worktree that is gone —
-  leave the task submitted, saying so in `verdict`; fix the cause and submit again.
+  count as a failure and send it back to open too, saying so in `verdict`; fix the cause, claim it and
+  submit again.
 - **archived** takes a task out of play — a root with everything under it.
 
 ## Operations
@@ -177,15 +178,15 @@ from the brief. A session that stopped carries whatever stopped it.
 
 ## Review depth
 
-How much review work gets follows what is at stake. **Relevance** — how much the plan matters — decides
-who reviews the plan before work under it starts; **risk** — how much the result can hurt — decides who
-reviews the result before it is done. The record holds it: a claim or close that skipped its gate
-is refused with what is missing.
+How much review work gets follows what is at stake for the whole project. **Relevance** — how much the
+plan matters — decides who reviews the plan before work under it starts; **risk** — how much the result
+can hurt — decides who reviews the result before it is done. The record holds it: a claim or close that
+skipped its gate is refused with what is missing.
 
 | | plan | result |
 |---|---|---|
 | **low** | nothing | an agent other than the builder (a subagent will do) |
-| **medium** | an agent other than the plan's author | an agent other than the builder, in another harness when there is one |
+| **medium** | an agent other than the plan's author | an agent other than the builder, in another harness when that is worth it |
 | **high** | the maintainer | the maintainer, having tried it |
 
 The plan's relevance is the nearest one up the tree, and one approval of a plan covers everything under

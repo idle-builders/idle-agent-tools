@@ -54,12 +54,20 @@ Keep going until you could explain the goal back and they would agree. Write dow
 true when it is done, and why; **How it is used** — how someone would use the result, written before
 anything is built; and **their words**, verbatim.
 
-Rate what is at stake, and say why in the plan. **Relevance**, how much the plan matters: low, medium,
-or high. **Risk**, how much the result could hurt if it is wrong: low, medium, or high. They set how deep
-the review goes. Low relevance: build. Medium: another agent reviews the plan first. High: the
-maintainer approves the plan. Low and medium risk: an agent that did not build it reviews the result.
-High: the maintainer tries it — write them how to try it and what to look for, and ask for their
-approval. Rate a part on its own where it is more consequential than the whole.
+Rate what is at stake for the whole project, not for this task, and say why in the plan. **Relevance**,
+how much it shapes what the project becomes: low, medium, or high. **Risk**, how much it could hurt if it
+is wrong: low, medium, or high. Most work is low. Rate a part or a decision on its own where it matters
+more than the rest.
+
+Spend effort where the stakes are, on the plan as much as on the result. You have fresh agents of your
+own, other harnesses from the shell (`claude`, `codex`, `agy` for Gemini) that each see different things,
+and the maintainer. Low needs little: just build, and have a fresh agent look at the result. The higher
+the stakes, the more a second or third harness is worth. High is where the maintainer wants to be: the
+few decisions that matter most to the project, the plan when relevance is high, the result in their own
+hands when risk is. Show them what it means in practice, what you would do, and what changes if they
+choose otherwise; for a result, how to try it and what to look for. When a review finds a decision that
+should have been theirs, take it to them. The rest they trust you with. This is their taste, not a
+procedure: judge what the work in front of you needs.
 
 ## Plan
 
@@ -105,17 +113,16 @@ working through the real consuming path.
 
 ## Dispatch
 
-Spawn agents to keep work out of your context; never build or review yourself. A builder is a fresh
-agent told to load `/build` for its task; a reviewer is a fresh agent that did not do the work, told to
-load `/review`. The brief is the prompt: the goal and the goals above it, the maintainer's words, the
-plan, the decisions in force, what to read, and where the work happens. If something they said matters
-and the brief lacks it, add it before you spawn.
+Build small, clear work yourself with `/build`; spawn agents when the size, a fresh context or another
+view is worth it. A builder is a fresh agent told to load `/build` for its task; a reviewer is a fresh
+agent that did not do the work, told to load `/review`. The brief is the prompt: the goal and the goals
+above it, the maintainer's words, the plan, the decisions in force, what to read, and where the work
+happens. If something they said matters and the brief lacks it, add it before you spawn.
 
 Tell every agent who it is, with a name no other agent in the work has — `builder-1/<model>`,
-`builder-2/<model>`, `reviewer-1/<model>`. The agent that built a piece never reviews it; when more than
-one harness is available, the reviewer runs in a different one than the builder: every harness runs
-headless from its CLI, so another one is a shell command away. Keep track of the agents you started: one
-that stops without handing back leaves its piece undone, and only you will notice.
+`builder-2/<model>`, `reviewer-1/<model>`. The agent that built a piece never reviews it; how many review
+it, and from which harness, follows the stakes. Keep track of the agents you started: one that stops
+without handing back leaves its piece undone, and only you will notice.
 
 Choose how the work runs:
 

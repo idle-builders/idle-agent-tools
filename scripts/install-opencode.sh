@@ -84,7 +84,7 @@ idle-skills is active. Work in structured phases, not freeform.
 - Conceptual questions (what a thing IS or should be): resolve them interactively
   with the user — don't settle load-bearing meaning alone.
 - Structured work runs through the orchestrate skill: you are the lead. You interview,
-  plan and dispatch; fresh agents you spawn do the building and the reviewing.
+  plan, build small work yourself or spawn agents for it; a fresh agent reviews.
 - This project tracks its work in idle-tasks, the record of work: load the idle skill and keep
   the workflow's pieces in the record, as its "With the workflow skills" section says.
 $END

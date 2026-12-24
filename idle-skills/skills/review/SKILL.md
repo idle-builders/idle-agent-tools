@@ -38,13 +38,19 @@ A finding blocks only when it shows one of:
 Everything else is a note: preferences, optional hardening, polish, and rigour the maintainer did not ask
 for. Do not push the work toward more than they wanted.
 
+## The maintainer's part
+
+Check that the maintainer was in the decisions that matter most to the whole project: the most critical
+and the most relevant. Most work has none. Where the work settled one without them, tell the lead: what
+was decided, what it means in practice, what you would do. That is a question for them, not a defect to
+send back.
+
 ## How
 
 Read the whole diff and the paths it changes. Run the validation the work came with and see that it
-checks the goal, not something easier. Check results and the diff handed to you when this skill loaded
-are evidence; re-run only to dispute them, and say so. Audit the builder's recorded assumptions against
-the real consuming path. On a task that came back, read the previous findings and the diff since; carry
-over what was already judged.
+checks the goal, not something easier. Check results recorded with the work are evidence; re-run only to
+dispute them, and say so. Audit the builder's recorded assumptions against the real consuming path. On a
+task that came back, read the previous findings and the diff since; carry over what was already judged.
 
 Every finding cites the location, the evidence, and what governs it. Report what works as well as what
 fails; return notes to the lead, and send only blocking findings back as the reason it goes back.

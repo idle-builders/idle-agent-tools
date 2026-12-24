@@ -59,8 +59,8 @@ Commit when the task is done, whatever `vcs` says: it decides only whether there
 ids never go in branches, commits, code or PRs.
 
 Hand back in exactly one way: done, with the evidence; bigger than it looked, with the split you propose;
-or blocked, with the reason. Check results handed to you when this skill loaded ran before your edits;
-they are a baseline, not a pass.
+or blocked, with the reason. Check results in your brief ran before your edits; they are a baseline, not
+a pass.
 
 Report what changed, how the validation showed it working, and anything noticed but left outside scope.
 

@@ -1,9 +1,29 @@
 # Team or factory: research, field test and what three agents agreed on
 
 23 December 2026. gemini/neon and codex/astra researched separately, challenged each other twice and voted
-on one joint proposal; claude/opus led, checked sources and ran the tests. **Nothing here is decided or
-built; it is a proposal to the maintainer.** It replaces the reasoning in `contra-neon.md`, which the
+on one joint proposal; claude/opus led, checked sources and ran the tests. It replaces the reasoning in `contra-neon.md`, which the
 maintainer rejected.
+
+## What the maintainer decided, 24 December 2026
+
+> "don't overspecify. Hint the agent to judge based [on] risk and relevance and involve the human in the most
+> critical and most relevant decisions. This is … more like an orchestration thing. In the review we rather
+> want to check that the human was involved in those … Also not every task needs human involvement. Most
+> critical & most relevant is in reference to the entire project not the individual task."
+
+> "These instructions are again about telling the agents what is available (Claude, codex, Gemini via agy) and
+> to highlight my taste and intention when I want to be involved and where I want resources to be spent. This
+> shouldn't limit the agents in using their own reasoning or judgement."
+
+So point 1 below was not taken as written. `/orchestrate` now says what is available and where the maintainer
+wants to be; `/review` has four sentences that check they were. Points 2 and 4 are done; 3 is separate work.
+
+Tried on Sonnet 5.5 and GPT-6.2-Sol, small numbers. Six made-up tasks for one project, two runs per model: with
+the old orchestrate text every task got one reviewer whatever the stakes, and Sol also took a footer typo to the
+maintainer; with the new one high stakes got two or three harnesses, and the typo and a test-runner upgrade
+stayed away from them. The short review text does less than the long one in D: Sonnet put the look-alike address
+to the maintainer without sending the work back, 3 of 3; Sol still sent it back, 3 of 3, and on correct work
+still asked about a case that had not come up. That is the price of not specifying it.
 
 ## Proposed, all three agree
 
