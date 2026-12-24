@@ -37,7 +37,6 @@ you + lead     lead    builder   reviewer   lead
 | [`.claude-plugin/marketplace.json`](.claude-plugin/marketplace.json), [`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json), [`.cursor-plugin/marketplace.json`](.cursor-plugin/marketplace.json) | The marketplace, for Claude Code, Codex and Cursor |
 | [`scripts/`](scripts/) | Installers for the harnesses without a marketplace |
 | [`tests/`](tests/) | `npm run verify` — the backend against PGlite (and Postgres with `IDLE_TEST_DATABASE_URL`), the hooks, the installers |
-| [`docs/autonomy/`](docs/autonomy/) | The design record of unattended work and review depth |
 
 ## Install
 
