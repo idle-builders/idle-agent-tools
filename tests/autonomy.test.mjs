@@ -47,8 +47,9 @@ test('a claim its agent left is anyone\'s, says where it ran, and what keeps fai
   const root = create('Left work', '--meta', JSON.stringify({ worktree: repo }));
   const work = create('Left behind', '--parent', root, '--goal', 'x', '--risk', 'low');
   // Where each claimer runs: said on the claim, or read from the one harness id in its shell.
-  task('--id', work, '--status', 'claimed', '--ttl', '0.01', '--by', 'builder-1', '--session', 'claude:s-1'); // its agent stops here
+  task('--id', work, '--status', 'claimed', '--by', 'builder-1', '--session', 'claude:s-1');
   assert.match(run('show', root, '--state').out, /builder-1 \(claude:s-1\)/, 'whoever leads sees where to resume it');
+  task('--id', work, '--status', 'claimed', '--ttl', '0.01', '--by', 'builder-1', '--session', 'claude:s-1'); // its agent stops here
   await wait(1000);
   env.CODEX_THREAD_ID = 't-2';
   task('--id', work, '--status', 'claimed', '--by', 'builder-2');
