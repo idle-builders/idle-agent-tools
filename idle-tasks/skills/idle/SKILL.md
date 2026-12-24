@@ -60,8 +60,7 @@ proposed → open → claimed → submitted → verified → done
   done. Either way the task is stamped with what ran and on which commit, or that nothing ran; only the
   system writes the stamp. `+dirty` means uncommitted work was checked, not just the commit.
   Checks that could not run — a timeout, a check that could not start, a recorded worktree that is gone —
-  count as a failure and send it back to open too, saying so in `verdict`; fix the cause, claim it and
-  submit again.
+  leave the task submitted, saying so in `verdict`; fix the cause and submit again.
 - **archived** takes a task out of play — a root with everything under it.
 
 ## Operations
@@ -193,7 +192,8 @@ The plan's relevance is the nearest one up the tree, and one approval of a plan 
 it. Risk holds for everything under it too, except that under a `high` task, parts get the medium gate
 and the maintainer decides once, on the rated task itself. Rated work with no risk is low risk. A verdict
 holds for what it judged: a new goal or plan, or a new submission, asks again, and a rejection replaces
-an approval. Unrated work is not gated: it behaves as it always did. Rated work is reviewed whether
+an approval. With several reviewers, record one verdict once all have reported: an approval that meets the
+gate closes the work. Unrated work is not gated: it behaves as it always did. Rated work is reviewed whether
 `review` is on or off.
 
 The maintainer approves with a click: call the `approve` MCP tool with `ask` (not the CLI — only a tool

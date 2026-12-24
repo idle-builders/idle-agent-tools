@@ -36,7 +36,8 @@ still asked about a case that had not come up. That is the price of not specifyi
    harness is used when worth the setup. The session-start hook and the idle skill's review table say the same.
 3. **idle hangs inside `codex exec`**: find the cause, then fix it. No shorter lock time.
 4. **Text that is wrong today**: checks and diff "handed to you when this skill loaded" (build, review, README);
-   checks that cannot run "leave the task submitted" (idle skill); where a proposed split of work goes.
+   checks that cannot run "leave the task submitted" (idle skill: the text was right and the code had drifted,
+   so the code was put back); where a proposed split of work goes.
 5. **Not**: mailbox, live feed, keep-alive, dispatch, new commands, moving tasks or memories, merged skills.
 
 The final section text, tested like the others in D: correct work 6/6 accepted with no question invented;

@@ -49,7 +49,8 @@ echo "Installing idle-skills for opencode → $SCOPE"
 
 # 1. Skills — one per directory, each with a SKILL.md.
 # What earlier versions installed and this one no longer ships; the user's own files stay.
-node "$SRC/scripts/remove-retired.mjs" "$SKILLS_DIR" "$(dirname "$SKILLS_DIR")/agents"
+OPENCODE_DIR="$(dirname "$SKILLS_DIR")"
+node "$SRC/scripts/remove-retired.mjs" "$SKILLS_DIR" "$OPENCODE_DIR/agents" "$OPENCODE_DIR/plugins" "$OPENCODE_DIR/pipeline"
 mkdir -p "$SKILLS_DIR"
 cp -R "$SRC/idle-skills/skills/." "$SKILLS_DIR/"
 cp -R "$SRC/idle-tasks/skills/." "$SKILLS_DIR/"

@@ -631,8 +631,12 @@ async function verify(submitted) {
   return withStore(async (s) => {
     const task = await load(s, submitted.id);
     if (task.status !== 'submitted' || task.metadata?.[ATTEMPT] !== submitted.metadata?.[ATTEMPT]) return task;
-    if (unrun || broke) {
-      await note(s, task.id, 'verdict', unrun ? `checks could not run — ${unrun}` : `checks failed — ${broke}`);
+    if (unrun) { // not the work's fault: it waits, and submitting again runs them again
+      await note(s, task.id, 'verdict', `checks could not run — ${unrun}`);
+      return load(s, task.id);
+    }
+    if (broke) {
+      await note(s, task.id, 'verdict', `checks failed — ${broke}`);
       await s.bump(task.id, 'check_failures');
       await s.update(task.id, { status: 'open', claimed_by: null, metadata: unstamped(await load(s, task.id)) });
       await failed(s, task.id);
