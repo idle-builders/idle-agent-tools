@@ -22,8 +22,11 @@ const rated = (line, key, label) => { const t = [...line].reverse().find((r) => 
 
 const kindTag = (m) => (m.kind && m.kind !== 'decision' ? ` [${m.kind}]` : '');
 const rejectedTag = (m) => (m.rejected?.length ? ` (rejected: ${m.rejected.join(', ')})` : '');
-const formatBriefMemory = (m) => `${m.id}${kindTag(m)}: ${m.summary}${m.details ? ` — ${firstLine(m.details)}` : ''}${rejectedTag(m)}`;
-const formatStateMemory = (m) => `${m.id}${kindTag(m)}: ${m.summary}${rejectedTag(m)} (${m.by})`;
+// Who said it, and the session to call with a question.
+const signed = (by, session) => `${by}${session ? ` (${session})` : ''}`;
+const planOf = (t) => t?.plan && `${t.plan}${t.metadata?.['idle:plan_by'] ? `\n\n— ${signed(t.metadata['idle:plan_by'], t.metadata['idle:plan_session'])}` : ''}`;
+const formatBriefMemory = (m) => `${m.id}${kindTag(m)}: ${m.summary}${m.details ? ` — ${firstLine(m.details)}` : ''}${rejectedTag(m)}${m.by ? ` — ${signed(m.by, m.session)}` : ''}`;
+const formatStateMemory = (m) => `${m.id}${kindTag(m)}: ${m.summary}${rejectedTag(m)} — ${signed(m.by, m.session)}`;
 
 const short = (commit) => (commit ? `${commit.slice(0, 7)}${commit.endsWith('+dirty') ? '+dirty' : ''}` : 'no commit');
 const checkedLine = ({ status, metadata }) => {
@@ -51,7 +54,7 @@ export async function brief(s, task) {
     // Stable project and root context first (maximises prompt-cache prefix hits across spawns and retries).
     section('What this is for', bullets(ancestors, (t) => `**${t.title}** — ${firstLine(t.goal)}`)),
     section('How it is used', root.consumer_scenario),
-    section(`Plan${planned && planned.id !== task.id ? ` (from ${planned.id})` : ''}`, planned?.plan),
+    section(`Plan${planned && planned.id !== task.id ? ` (from ${planned.id})` : ''}`, planOf(planned)),
     section(`Interview${interviewed && interviewed.id !== task.id ? ` (from ${interviewed.id})` : ''}`, interviewed?.interview),
     section('Project memory', bullets(projectMemory, formatBriefMemory)),
     section('Decisions in force', bullets(memories, formatBriefMemory)),
@@ -63,6 +66,7 @@ export async function brief(s, task) {
     section('Signs the goal is reached', task.acceptance_criteria),
     section('Scope', bullets(task.scope, (s) => `\`${s}\``)),
     section('Builds on', bullets(needs, (n) => `${n.id} [${n.status}] **${n.title}** — ${firstLine(n.goal)}`)),
+    section('Built by', ['submitted', 'verified', 'done'].includes(task.status) && task.claimed_by ? signed(task.claimed_by, task.metadata?.['idle:session']) : ''),
     section('Checked', checkedLine(task)),
     section('Review depth', [rated(line, 'idle:relevance', 'relevance'), rated(line, 'idle:risk', 'risk')].filter(Boolean).join(' · ')),
     section('Why it came back', task.verdict),
@@ -92,7 +96,7 @@ export async function state(s, root) {
       return why ? `${t.id} submitted, but its checks could not run: ${why} — fix that and submit it again: **${t.title}**`
         : `${t.id} submitted, but its checks never finished — submit it again to re-run them: **${t.title}**`;
     }),
-    ...rows.filter((t) => t.status === 'verified').map((t) => `${t.id} verified, waiting for review: **${t.title}**${checkedTag(t)}`),
+    ...rows.filter((t) => t.status === 'verified').map((t) => `${t.id} verified, waiting for review: **${t.title}** — built by ${signed(t.claimed_by, t.metadata?.['idle:session'])}${checkedTag(t)}`),
     ...rows.filter((t) => t.status === 'open' && kids(t).length && kids(t).every((c) => !open(c)))
       .map((t) => `${t.id} every child is done — is the goal reached? **${t.title}**`),
     ...rows.filter((t) => open(t) && t.memory_refs.some((m) => superseded.includes(m)))
@@ -111,13 +115,13 @@ export async function state(s, root) {
     section('Feedback from the work', feedback.map((t) => `**${t.id} ${t.title}**\n${t.feedback}`).join('\n')),
     section('Tree', `\`\`\`\n${tree(rows)}\n\`\`\``),
     section('Ready to claim', bullets(ready, (t) => `${t.id} ${t.title}`)),
-    section('Live claims', bullets(claims, (c) => `${c.id} ${c.claimed_by}${c.metadata?.['idle:session'] ? ` (${c.metadata['idle:session']})` : ''} — ${c.scope.join(', ') || 'no scope'}`)),
+    section('Live claims', bullets(claims, (c) => `${c.id} ${signed(c.claimed_by, c.metadata?.['idle:session'])} — ${c.scope.join(', ') || 'no scope'}`)),
     section('Attempts', bullets(tries, ([t, counts]) => `${t.id} ${t.title}: ${counts.join(', ')}`)),
     section('Recently done — contradict what is not', bullets(done, (t) => `${t.id} **${t.title}** — ${firstLine(t.goal)}${checkedTag(t)}`)),
     section('Project memory', bullets(projectMemory, formatStateMemory)),
     section('Decisions in force', bullets(memories, formatStateMemory)),
     section('How it is used', root.consumer_scenario),
-    section('Plan', root.plan),
+    section('Plan', planOf(root)),
     section('Interview', root.interview),
     section('Retro', bullets(retros, formatBriefMemory)),
     section('Outcome', root.outcome),

@@ -38,11 +38,14 @@ function capped(fields) {
 const glance = (rows) => rows.map(({ id, title, status }) => ({ id, title, status }));
 
 // feedback, verdict, and outcome are fields that grow by one capped line.
-async function append(s, task, field, body, by) {
+// Who said it and where they run, so a reader with a question can call them.
+const signed = (by, session) => `${by}${session ? ` (${session})` : ''}`;
+
+async function append(s, task, field, body, by, session) {
   while (body.startsWith(`${by}:`) || body.startsWith(`- ${by}:`)) body = body.slice(body.indexOf(':') + 1).trimStart();
   if (!body) refuse('nothing to append');
   if (body.length > CAPS.entry) refuse(`too long: ${body.length} characters, the cap is ${CAPS.entry}`);
-  const line = `- ${by}: ${body}\n`;
+  const line = `- ${signed(by, session)}: ${body}\n`;
   const row = await load(s, task);
   if ((row[field]?.length ?? 0) + line.length > CAPS.log) refuse(`${field} too long: exceeds ${CAPS.log} characters`);
   await s.append(task, field, line);
@@ -68,10 +71,11 @@ const FAILURES = 'idle:failures'; // failures in a row; at max_attempts the task
 const RELEVANCE = 'idle:relevance'; // low | medium | high: who reviews the plan
 const RISK = 'idle:risk'; // low | medium | high: who reviews the result
 const PLAN_BY = 'idle:plan_by'; // who last wrote the goal or plan
+const PLAN_SESSION = 'idle:plan_session'; // where they run
 const VERDICTS = 'idle:verdicts'; // the current verdict on the plan and on the result
 const ASKING = 'idle:asking'; // the maintainer's open question: { token, stage, by, note }
-const SESSION = 'idle:session'; // where the last claimer runs, `<harness>:<id>`: kept after it leaves, to resume it
-const SYSTEM = [STAMP, ATTEMPT, SESSION, FAILURES, RELEVANCE, RISK, PLAN_BY, VERDICTS, ASKING, 'check_failures', 'review_bounces', 'reopens'];
+const SESSION = 'idle:session'; // where the last claimer runs, `<harness>:<id>`: kept after it leaves, to call it
+const SYSTEM = [STAMP, ATTEMPT, SESSION, FAILURES, RELEVANCE, RISK, PLAN_BY, PLAN_SESSION, VERDICTS, ASKING, 'check_failures', 'review_bounces', 'reopens'];
 // A verdict, and an open link, hold only for what was judged: a new plan or a new result drops them.
 function unjudged(meta, stage) {
   const { [VERDICTS]: { [stage]: _, ...kept } = {}, [ASKING]: asking, ...rest } = meta ?? {};
@@ -151,7 +155,6 @@ async function move(s, task, to, input, ctx) {
 
   if (to === 'claimed') {
     // An expired lease is nobody's: renewing it is a new claim, scope check and all.
-    if (ctx.session && !/^[\w.-]+:\S+$/.test(ctx.session)) refuse(`--session is <harness>:<session id>, e.g. codex:$CODEX_THREAD_ID, not "${ctx.session}"`);
     if (mine && live) await s.lease(task.id, ctx.by, lease(input));
     else await claim(s, task, input, ctx);
     const { [SESSION]: was, ...meta } = (await load(s, task.id)).metadata ?? {};
@@ -238,6 +241,8 @@ async function createTask(s, input, ctx) {
   return taskId;
 }
 
+const SESSION_DESC = 'where you run, as <harness>:<session id> (claude:$CLAUDE_CODE_SESSION_ID, codex:$CODEX_THREAD_ID, agy:$ANTIGRAVITY_CONVERSATION_ID), so whoever has a question can call you';
+
 export const OPS = [
   {
     name: 'task',
@@ -250,7 +255,7 @@ export const OPS = [
       parent: { type: 'string', desc: 'parent task id, on create; omit to drop a new root task' },
       status: { type: 'string', desc: 'proposed | open | claimed | submitted | verified | done | blocked | archived (verified is set only by the system). A new task is open; create it as proposed when it is work you found rather than were given, for someone else to accept (open) or decline (archived). claimed = claim or renew your lease; submitted = you say the goal is reached: the system then runs the project\'s configured checks (show --brief lists them) and moves the task on, or back to open with the output; open = release, accept, unblock, fail a review, reopen, or take back someone else\'s claim (with --verdict)' },
       ttl: { type: 'string', desc: 'lease in minutes when claiming (default 30)' },
-      session: { type: 'string', desc: 'when claiming: where you run, as <harness>:<session id> (claude:$CLAUDE_CODE_SESSION_ID, codex:$CODEX_THREAD_ID, agy:$ANTIGRAVITY_CONVERSATION_ID), so whoever leads can resume you. The CLI fills it in when it can tell' },
+      session: { type: 'string', desc: SESSION_DESC },
       feedback: { type: 'string', desc: 'append for whoever plans the tree: the goal is wrong, the approach will not work, what you learned by doing. Required when blocking' },
       verdict: { type: 'string', desc: 'append why it is not done: blocking findings, the reason for reopening. Required when moving back to open' },
       outcome: { type: 'string', desc: 'append outer feedback or real-world impact: PR review comments, user feedback, business KPIs, runtime/analytics signals' },
@@ -292,9 +297,9 @@ export const OPS = [
         meta = { ...meta, [key === 'risk' ? RISK : RELEVANCE]: input[key] };
       }
       // A new goal or plan is a new plan: what was said about the old one no longer holds.
-      if (input.goal !== undefined || input.plan !== undefined) meta = { ...unjudged(unjudged(meta, 'plan'), 'result'), [PLAN_BY]: ctx.by };
+      if (input.goal !== undefined || input.plan !== undefined) meta = { ...unjudged(unjudged(meta, 'plan'), 'result'), [PLAN_BY]: ctx.by, [PLAN_SESSION]: ctx.session };
       if (meta !== was) await s.update(taskId, { metadata: meta });
-      for (const field of ['feedback', 'verdict', 'outcome']) if (input[field]) await append(s, taskId, field, input[field], ctx.by);
+      for (const field of ['feedback', 'verdict', 'outcome']) if (input[field]) await append(s, taskId, field, input[field], ctx.by, ctx.session);
       if (input.id && input.status) {
         const task = await load(s, taskId);
         if (task.status !== input.status || ['claimed', 'submitted'].includes(input.status)) await move(s, task, input.status, input, ctx);
@@ -315,6 +320,7 @@ export const OPS = [
       bind: { type: 'list', desc: 'task id bound by this memory; repeatable (the task a decision, assumption, or taste was made on always is)' },
       'superseded-by': { type: 'string', desc: 'the memory that replaces this one' },
       confirm: { type: 'bool', desc: 'record even when similar active memories exist' },
+      session: { type: 'string', desc: SESSION_DESC },
     },
     run: async (s, input, ctx) => {
       const get = async (memoryId) => (await s.memories([memoryId]))[0] ?? refuse(`no memory ${memoryId}`);
@@ -333,7 +339,7 @@ export const OPS = [
           if (similar.length) return { created: false, similar, hint: 'repeat with --confirm to record anyway' };
         }
         memoryId = id('M');
-        await s.insertMemory({ id: memoryId, project, root, task: task?.id ?? null, kind, summary: input.summary, details: input.details ?? null, rejected: input.rejected ?? [], by: ctx.by });
+        await s.insertMemory({ id: memoryId, project, root, task: task?.id ?? null, kind, summary: input.summary, details: input.details ?? null, rejected: input.rejected ?? [], by: ctx.by, session: ctx.session ?? null });
         if (task && kind !== 'retro') input.bind = [task.id, ...(input.bind ?? [])];
       } else {
         await get(memoryId);
@@ -375,7 +381,7 @@ export const OPS = [
         task,
         needs: glance(await s.tasks(task.needs)),
         children: glance(await s.children(shown)),
-        memories: (await s.memories(task.memory_refs)).map(({ id: m, kind, summary, status }) => ({ id: m, kind, summary, status })),
+        memories: (await s.memories(task.memory_refs)).map(({ id: m, kind, summary, by, session, status }) => ({ id: m, kind, summary, by, session, status })),
       };
     },
   },
@@ -403,10 +409,10 @@ export const OPS = [
         if (input.kind && !KINDS.includes(input.kind)) refuse(`--kind must be ${KINDS.join(', ')}, not "${input.kind}"`);
         if (root) {
           return (await s.memoriesInRoot(root, { kind: input.kind ?? null, since: input.since ?? null }))
-            .map(({ id: m, task, kind, summary, details, rejected, by, status, superseded_by, at }) => ({ id: m, task, kind, summary, details, rejected, by, status, superseded_by, at }));
+            .map(({ id: m, task, kind, summary, details, rejected, by, session, status, superseded_by, at }) => ({ id: m, task, kind, summary, details, rejected, by, session, status, superseded_by, at }));
         }
         return (await s.projectMemories(ctx.project, { all: !!input.all || !!input.kind, kind: input.kind ?? null, since: input.since ?? null }))
-          .map(({ id: m, root: r, task, kind, summary, details, rejected, by, status, superseded_by, at }) => ({ id: m, root: r, task, kind, summary, details, rejected, by, status, superseded_by, at }));
+          .map(({ id: m, root: r, task, kind, summary, details, rejected, by, session, status, superseded_by, at }) => ({ id: m, root: r, task, kind, summary, details, rejected, by, session, status, superseded_by, at }));
       }
       if (input.ready) return s.ready({ project: ctx.project, root });
       if (!root) return s.roots({ project: ctx.project, all: input.all, archived: input.archived });
@@ -431,6 +437,7 @@ export const OPS = [
       reject: { type: 'bool', desc: 'send it back; say why in --note' },
       note: { type: 'string', desc: 'why; with --ask, what the maintainer should try and look for' },
       ask: { type: 'bool', desc: 'ask the maintainer: a card in the chat, when called over MCP' },
+      session: { type: 'string', desc: SESSION_DESC },
     },
     run: (input, ctx) => approve(input, ctx),
   },
@@ -509,9 +516,9 @@ async function decide(s, id, stage, d) {
   if (stage === 'result') await judgeable(s, t);
   if (!d.human && d.by === (stage === 'plan' ? t.metadata?.[PLAN_BY] : t.claimed_by)) refuse(`${d.by} ${stage === 'plan' ? 'wrote the plan of' : 'built'} ${t.id}; another agent judges it`);
   const meta = unjudged(t.metadata, stage);
-  meta[VERDICTS] = { ...meta[VERDICTS], [stage]: { verdict: d.verdict, by: d.by, human: !!d.human, ...(d.note ? { note: d.note.slice(0, CAPS.entry) } : {}), at: new Date().toISOString() } };
+  meta[VERDICTS] = { ...meta[VERDICTS], [stage]: { verdict: d.verdict, by: d.by, ...(d.session ? { session: d.session } : {}), human: !!d.human, ...(d.note ? { note: d.note.slice(0, CAPS.entry) } : {}), at: new Date().toISOString() } };
   await s.update(t.id, { metadata: meta });
-  const why = `${d.human ? 'the maintainer' : d.by} sent the ${stage} back${d.note ? `: ${d.note}` : ''}`;
+  const why = `${signed(d.human ? 'the maintainer' : d.by, d.session)} sent the ${stage} back${d.note ? `: ${d.note}` : ''}`;
   if (d.verdict === 'reject' && (stage === 'plan' || t.status !== 'verified')) await note(s, t.id, 'feedback', why);
   else if (d.verdict === 'reject') { await note(s, t.id, 'verdict', why); await move(s, await load(s, t.id), 'open', { verdict: why }, d); }
   else if (stage === 'result' && !(await resultNeeds(s, await load(s, t.id)))) await close(s, t.id);
@@ -521,7 +528,7 @@ async function decide(s, id, stage, d) {
 async function approve(input, ctx) {
   const stage = input.plan ? 'plan' : input.result ? 'result' : refuse('say --plan or --result');
   if (input.ask) return ask(input.id, stage, input.note, ctx);
-  return withStore((s) => decide(s, input.id, stage, { verdict: input.reject ? 'reject' : 'approve', by: ctx.by, human: ctx.by === 'maintainer', note: input.note }));
+  return withStore((s) => decide(s, input.id, stage, { verdict: input.reject ? 'reject' : 'approve', by: ctx.by, session: ctx.session, human: ctx.by === 'maintainer', note: input.note }));
 }
 
 // Ask the maintainer: the chat shows this call's result as a card, where they read what they are
@@ -650,6 +657,7 @@ async function verify(submitted) {
 // One call = one transaction. A task left in `submitted` is then verified by the
 // system itself, outside any transaction.
 export async function runOp(op, input, ctx) {
+  if (ctx.session && !/^[\w.-]+:\S+$/.test(ctx.session)) refuse(`--session is <harness>:<session id>, e.g. codex:$CODEX_THREAD_ID, not "${ctx.session}"`);
   if (op.standalone) return op.run(input, ctx);
   const result = await withStore((s) => op.run(s, input, ctx));
   if (op.name !== 'task' || input.status !== 'submitted' || result?.status !== 'submitted') return result;
