@@ -6,7 +6,7 @@
         "--prefix",
         "/",
         "-y",
-        "idle-agent-tasks@1.0.1",
+        "idle-agent-tasks@1.1.0",
         "mcp"
       ]
     }

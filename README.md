@@ -64,6 +64,12 @@ The marketplace was renamed, so an existing install does not move by itself. Rem
 
 then install both plugins as below. Skills keep their names; their prefix becomes `idle-skills:`. Codex asks once to re-approve the hooks, because their paths changed.
 
+### Upgrading from 1.0
+
+- The Linear backend is gone: the record lives on PGlite or your own Postgres.
+- The Gemini CLI, Copilot and APM install routes are gone.
+- Cursor and opencode: run the installer again. On opencode it also removes the plugins earlier versions installed, and leaves your own.
+
 ### Upgrading from 0.10
 
 - **Run `/setup` first if `pipeline.config.yml` has `rules`, or you have `.pipeline/rules/`.** The files they point at and the `rules`, `paths`, `worktree`, `hooks` and `checks.preSpawn` settings are no longer read. `/setup` offers to move what is still true into `AGENTS.md`. Until then the agents do not see them.
