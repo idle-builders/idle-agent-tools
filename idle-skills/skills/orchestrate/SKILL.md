@@ -54,11 +54,27 @@ Keep going until you could explain the goal back and they would agree. Write dow
 true when it is done, and why; **How it is used** — how someone would use the result, written before
 anything is built; and **their words**, verbatim.
 
+Rate what is at stake for the whole project, not for this task, and say why in the plan. **Relevance**,
+how much it shapes what the project becomes: low, medium, or high. **Risk**, how much it could hurt if it
+is wrong: low, medium, or high. Most work is low. Rate a part or a decision on its own where it matters
+more than the rest.
+
+Spend effort where the stakes are, on the plan as much as on the result. You have fresh agents of your
+own, other harnesses from the shell (`claude`, `codex`, `agy` for Gemini) that each see different things,
+and the maintainer. Low needs little: just build, and have a fresh agent look at the result. The higher
+the stakes, the more a second or third harness is worth. High is where the maintainer wants to be: the
+few decisions that matter most to the project, the plan when relevance is high, the result in their own
+hands when risk is. Show them what it means in practice, what you would do, and what changes if they
+choose otherwise; for a result, how to try it and what to look for. When a review finds a decision that
+should have been theirs, take it to them. The rest they trust you with. This is their taste, not a
+procedure: judge what the work in front of you needs.
+
 ## Plan
 
 The work runs on an active plan. Write it before anything is built, show it to the maintainer next to
-their words, and build against it. When the work shows the plan is wrong, change the plan first and say
-what changed.
+their words, and build against it. Who approves the plan follows its relevance; when the maintainer
+approves it, record that with the work, in their words and with when they gave it. When the work shows
+the plan is wrong, change the plan first and say what changed.
 
 The plan says how the goal will be reached: the shape of the change and, where it matters, the technical
 shape — the contracts between parts, the data, the order things land in. For each goal it says how it
@@ -97,14 +113,16 @@ working through the real consuming path.
 
 ## Dispatch
 
-Spawn agents to keep work out of your context; never build or review yourself. A builder is a fresh
-agent told to load `/build` for its task; a reviewer is a fresh agent that did not do the work, told to
-load `/review`. The brief is the prompt: the goal and the goals above it, the maintainer's words, the
-plan, the decisions in force, what to read, and where the work happens. If something they said matters
-and the brief lacks it, add it before you spawn.
+Build small, clear work yourself with `/build`; spawn agents when the size, a fresh context or another
+view is worth it. A builder is a fresh agent told to load `/build` for its task; a reviewer is a fresh
+agent that did not do the work, told to load `/review`. The brief is the prompt: the goal and the goals
+above it, the maintainer's words, the plan, the decisions in force, what to read, and where the work
+happens. If something they said matters and the brief lacks it, add it before you spawn.
 
 Tell every agent who it is, with a name no other agent in the work has — `builder-1/<model>`,
-`builder-2/<model>`, `reviewer-1/<model>`. The agent that built a piece never reviews it.
+`builder-2/<model>`, `reviewer-1/<model>`. The agent that built a piece never reviews it; how many review
+it, and from which harness, follows the stakes. Keep track of the agents you started: one that stops
+without handing back leaves its piece undone, and only you will notice.
 
 Choose how the work runs:
 
@@ -116,8 +134,8 @@ Choose how the work runs:
 - **Swarm** — many agents on many small pieces of the same shape. Only when each piece is independent
   and can be checked on its own, deterministically. Cost grows with every agent.
 
-For a large piece of work, propose the pattern to the maintainer — why, and what it costs — and let them
-challenge it before you start.
+For a large piece of work, choose the pattern, record the choice and its cost as a decision, and go on;
+the maintainer sees it in your report and can contradict it.
 
 Record the worktree and the commit it was cut from with the work: checks run there and reviewers get
 the diff from it. Tracker ids never go in branches, commits or PRs; name them from the title.

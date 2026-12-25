@@ -17,6 +17,9 @@ export function tree(rows) {
   return lines.join('\n');
 }
 
+// The nearest rating on a lineage (root first), and where it was set.
+const rated = (line, key, label) => { const t = [...line].reverse().find((r) => r.metadata?.[key]); return t ? `${label} ${t.metadata[key]}${t === line.at(-1) ? '' : ` (from ${t.id})`}` : ''; };
+
 const kindTag = (m) => (m.kind && m.kind !== 'decision' ? ` [${m.kind}]` : '');
 const rejectedTag = (m) => (m.rejected?.length ? ` (rejected: ${m.rejected.join(', ')})` : '');
 const formatBriefMemory = (m) => `${m.id}${kindTag(m)}: ${m.summary}${m.details ? ` — ${firstLine(m.details)}` : ''}${rejectedTag(m)}`;
@@ -61,6 +64,7 @@ export async function brief(s, task) {
     section('Scope', bullets(task.scope, (s) => `\`${s}\``)),
     section('Builds on', bullets(needs, (n) => `${n.id} [${n.status}] **${n.title}** — ${firstLine(n.goal)}`)),
     section('Checked', checkedLine(task)),
+    section('Review depth', [rated(line, 'idle:relevance', 'relevance'), rated(line, 'idle:risk', 'risk')].filter(Boolean).join(' · ')),
     section('Why it came back', task.verdict),
     '\nThe goal is the contract; the signs and the checks only help you tell. Done means the goal is reached.\n',
   ].join('').trimStart();
@@ -72,7 +76,7 @@ export async function state(s, root) {
   const proj = await s.projectMemories(root.project); // newest first
   const superseded = [...made, ...proj].filter((m) => m.status === 'superseded').map((m) => m.id);
   const ready = await s.ready({ root: root.id });
-  const claims = await s.liveClaims(root.id);
+  const claims = await s.liveClaims({ root: root.id });
   const memories = made.filter((m) => m.status === 'active' && m.kind !== 'retro').slice(0, 10);
   const retros = made.filter((m) => m.status === 'active' && m.kind === 'retro');
   const projectMemory = proj.filter((m) => m.status === 'active' && m.kind !== 'retro').slice(0, 20);
@@ -81,7 +85,7 @@ export async function state(s, root) {
 
   const attention = [
     ...rows.filter((t) => t.status === 'proposed').map((t) => `${t.id} proposed: **${t.title}** — accept (open) or decline (archived)`),
-    ...rows.filter((t) => t.status === 'blocked').map((t) => `${t.id} blocked: **${t.title}**`),
+    ...rows.filter((t) => t.status === 'blocked').map((t) => `${t.id} blocked: **${t.title}** — ${firstLine(t.feedback.trim().split('\n').pop())}${t.metadata?.['idle:session'] ? ` (last session ${t.metadata['idle:session']})` : ''}`),
     ...rows.filter((t) => t.status === 'open' && t.verdict).map((t) => `${t.id} came back: **${t.title}** — ${firstLine(t.verdict.trim().split('\n').pop())}`),
     ...rows.filter((t) => t.status === 'submitted').map((t) => {
       const why = /checks could not run — (.*)$/.exec(t.verdict.trim().split('\n').filter((l) => l.includes('could not run')).pop() ?? '')?.[1];
@@ -95,6 +99,9 @@ export async function state(s, root) {
       .map((t) => `${t.id} is bound by a superseded memory — re-plan: **${t.title}**`),
   ];
   const feedback = rows.filter((t) => open(t) && t.feedback);
+  const COUNTERS = { check_failures: 'failed checks', review_bounces: 'came back from review', reopens: 'reopened', 'idle:failures': 'failures in a row' };
+  const tries = rows.map((t) => [t, Object.entries(COUNTERS).filter(([k]) => Number(t.metadata?.[k]) > 0).map(([k, label]) => `${t.metadata[k]} ${label}`)])
+    .filter(([, counts]) => counts.length);
   const done = rows.filter((t) => t.status === 'done').sort((a, b) => b.updated_at - a.updated_at).slice(0, 10);
 
   return [
@@ -104,7 +111,8 @@ export async function state(s, root) {
     section('Feedback from the work', feedback.map((t) => `**${t.id} ${t.title}**\n${t.feedback}`).join('\n')),
     section('Tree', `\`\`\`\n${tree(rows)}\n\`\`\``),
     section('Ready to claim', bullets(ready, (t) => `${t.id} ${t.title}`)),
-    section('Live claims', bullets(claims, (c) => `${c.id} ${c.claimed_by} — ${c.scope.join(', ') || 'no scope'}`)),
+    section('Live claims', bullets(claims, (c) => `${c.id} ${c.claimed_by}${c.metadata?.['idle:session'] ? ` (${c.metadata['idle:session']})` : ''} — ${c.scope.join(', ') || 'no scope'}`)),
+    section('Attempts', bullets(tries, ([t, counts]) => `${t.id} ${t.title}: ${counts.join(', ')}`)),
     section('Recently done — contradict what is not', bullets(done, (t) => `${t.id} **${t.title}** — ${firstLine(t.goal)}${checkedTag(t)}`)),
     section('Project memory', bullets(projectMemory, formatStateMemory)),
     section('Decisions in force', bullets(memories, formatStateMemory)),

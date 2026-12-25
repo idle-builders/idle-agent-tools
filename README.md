@@ -7,11 +7,17 @@
 
 ---
 
+## Intention
+
+> "My goal for agentic engineering is to get where hyper-performing senior teams are. They self-define and adapt structure to remove friction and drive success." — the maintainer
+
+So these tools enable; they do not manage. They are what a senior team of developers would want from its tools, not a factory line. Agents shape their own work, start their own help with their harness's subagents or another harness's CLI, and change the structure when it gets in the way. The record holds only what the next agent must know. A rule earns its place by removing friction; one that adds friction goes.
+
 Two plugins, usable together or apart. One marketplace serves both on every harness.
 
 ### [`idle-tasks/`](idle-tasks/) — the record of work
 
-Agents do not talk to each other; they read and write one record. It holds two things: **tasks** — goals that nest into trees, need each other and carry scope — and **memories** (`decision`, `assumption`, standing `taste`, and `retro` observations). Anyone can drop a task at any time; a title is enough. Four operations (`task`, `memory`, `show`, `list`), the same over the `idle` CLI and over MCP; everything else is a state. Claims are leases, refused when scopes overlap. When a task is submitted **the system runs your project's checks itself** and sends a failing task back with the output — no agent's word counts. It lives in your home folder on PGlite, on any Postgres you bring, or in Linear. Bring your own workflow; with idle-skills it also hands each builder and reviewer the state, checks and diff when their skill loads, and it keeps `self-improve`'s retro notes as structured memories on each task. Also on npm as [`idle-agent-tasks`](https://www.npmjs.com/package/idle-agent-tasks).
+Agents do not talk to each other; they read and write one record. It holds two things: **tasks** — goals that nest into trees, need each other and carry scope — and **memories** (`decision`, `assumption`, standing `taste`, and `retro` observations). Anyone can drop a task at any time; a title is enough. Five operations (`task`, `memory`, `show`, `list`, `approve`), the same over the `idle` CLI and over MCP; everything else is a state. Claims are leases, refused when scopes overlap. When a task is submitted **the system runs your project's checks itself** and sends a failing task back with the output — no agent's word counts. It lives in your home folder on PGlite, or on any Postgres you bring. Bring your own workflow; with idle-skills it keeps `self-improve`'s retro notes as structured memories on each task. Also on npm as [`idle-agent-tasks`](https://www.npmjs.com/package/idle-agent-tasks).
 
 ### [`idle-skills/`](idle-skills/) — the workflow
 
@@ -26,12 +32,11 @@ you + lead     lead    builder   reviewer   lead
 
 | Path | Role |
 |---|---|
-| [`idle-tasks/`](idle-tasks/) | The **idle-tasks** plugin: the `idle` CLI and MCP server, the `idle` skill, the skill-load hook, its manifests for every harness. Published to npm as `idle-agent-tasks` |
+| [`idle-tasks/`](idle-tasks/) | The **idle-tasks** plugin: the `idle` CLI and MCP server, the `idle` skill, the session-start hook, its manifests for every harness. Published to npm as `idle-agent-tasks` |
 | [`idle-skills/`](idle-skills/) | The **idle-skills** plugin: skills, hooks, its manifests for every harness |
 | [`.claude-plugin/marketplace.json`](.claude-plugin/marketplace.json), [`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json), [`.cursor-plugin/marketplace.json`](.cursor-plugin/marketplace.json) | The marketplace, for Claude Code, Codex and Cursor |
 | [`scripts/`](scripts/) | Installers for the harnesses without a marketplace |
 | [`tests/`](tests/) | `npm run verify` — the backend against PGlite (and Postgres with `IDLE_TEST_DATABASE_URL`), the hooks, the installers |
-| [`docs/task-backend/`](docs/task-backend/) | The design record: the interview Q&A everything traces back to, the plan, the research |
 
 ## Install
 
@@ -39,13 +44,11 @@ Support levels differ by host:
 
 | Host | Skills | Hooks | Record of work | How |
 |---|---|---|---|---|
-| **APM** | yes | yes | add the MCP server yourself | `apm install` → harness dirs |
 | **Claude Code** | yes | yes | plugin (MCP + the `idle` CLI) | native plugin marketplace |
 | **Cursor** | yes | yes | plugin (MCP from npm) | native plugin / Team Marketplace, or `scripts/install-cursor.sh` |
 | **Codex** | yes | yes | plugin (MCP from npm) | plugin marketplace |
 | **Antigravity** | yes | no | plugin (MCP from npm) | `scripts/install-antigravity.sh` |
-| **opencode** | yes | yes | installer writes `opencode.json` | `scripts/install-opencode.sh` (JS plugin is hooks-only) |
-| **Copilot / Gemini** | copy or APM | yes | add the MCP server yourself | hooks configs shipped; skills via APM or manual copy |
+| **opencode** | yes | yes | installer writes `opencode.json` | `scripts/install-opencode.sh` |
 
 Anywhere else, the record of work is one MCP server: `npx -y idle-agent-tasks mcp`.
 
@@ -61,21 +64,18 @@ The marketplace was renamed, so an existing install does not move by itself. Rem
 
 then install both plugins as below. Skills keep their names; their prefix becomes `idle-skills:`. Codex asks once to re-approve the hooks, because their paths changed.
 
+### Upgrading from 1.0
+
+- The Linear backend is gone: the record lives on PGlite or your own Postgres.
+- The Gemini CLI, Copilot and APM install routes are gone.
+- Cursor and opencode: run the installer again. On opencode it also removes the plugins earlier versions installed, and leaves your own.
+
 ### Upgrading from 0.10
 
 - **Run `/setup` first if `pipeline.config.yml` has `rules`, or you have `.pipeline/rules/`.** The files they point at and the `rules`, `paths`, `worktree`, `hooks` and `checks.preSpawn` settings are no longer read. `/setup` offers to move what is still true into `AGENTS.md`. Until then the agents do not see them.
 - **Set `"review": true` in `~/.idle/config.json`.** The workflow relies on it.
 - Removed skills: refine, program-design, architecture, architecture-critique, write-code, write-tests, write-docs. `ship` is now `create-pr`. `retro` and `self-improve` are now one skill, `self-improve`, which improves the repository directly. The personas are gone.
 - Cursor and opencode: run the installer again. It removes the retired skills and personas it installed, and leaves your own.
-
-### APM
-
-```bash
-apm install ambrovia/idle-agent-tools/idle-tasks
-apm install ambrovia/idle-agent-tools/idle-skills
-```
-
-Each plugin folder is an APM package (`apm.yml`, `includes: auto`); APM deploys the skills and agents into the consumer's harness directories. The record's MCP server is not part of the APM contract — add `npx -y idle-agent-tasks mcp` to your harness yourself. Prefer this when the project already uses APM.
 
 ### Per repository
 
@@ -154,7 +154,7 @@ Codex reads a repository's `.codex/` only when the repository is trusted (`trust
 
 ### opencode — installer
 
-[`idle-skills/.opencode/plugins/pipeline.js`](idle-skills/.opencode/plugins/pipeline.js) covers post-edit guards, [`idle-tasks/.opencode/plugins/idle.js`](idle-tasks/.opencode/plugins/idle.js) the skill-load evidence. For skills and session-start guidance:
+For skills, session-start guidance and the record of work:
 
 ```text
 scripts/install-opencode.sh            # current project
@@ -165,22 +165,8 @@ scripts/install-opencode.sh --global   # ~/.config/opencode
 | Piece | Destination |
 |---|---|
 | Skills | `.opencode/skills/` |
-| Post-edit guards, skill-load evidence | `.opencode/plugins/pipeline.js`, `.opencode/plugins/idle.js` |
 | Session-start | managed block in `AGENTS.md` |
 | Record of work | `mcp.idle` in `opencode.json` (started from npm) |
-
-
-
-### Copilot / Gemini — hooks + skills copy
-
-Hook configs ship with the workflow plugin ([`idle-skills/.github/hooks/pipeline.json`](idle-skills/.github/hooks/pipeline.json), [`idle-skills/.gemini/settings.json`](idle-skills/.gemini/settings.json)). Skills are not a native plugin on these hosts — use APM, or copy `idle-skills/skills/` and `idle-tasks/skills/`:
-
-| Tool | Skills path |
-|---|---|
-| Copilot | `.github/skills/` or `.agents/skills/` |
-| Gemini / Antigravity | `.gemini/skills/` or `.agents/skills/` |
-
-`.agents/skills/` is the shared location APM targets for most harnesses. Claude Code still uses `.claude/skills/`.
 
 ## Configure
 

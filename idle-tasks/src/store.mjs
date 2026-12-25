@@ -1,8 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
-import { workdir } from './context.mjs';
 import { records } from './records.mjs';
 
 export function home() {
@@ -12,21 +10,8 @@ export function home() {
 export function config() {
   const file = join(home(), 'config.json');
   const cfg = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
-  const repo = repoSetting();
-  if (repo.backend) cfg.backend = repo.backend;
-  if (repo.linear) cfg.linear = { ...cfg.linear, team: repo.linear.team, project: repo.linear.project };
   if (process.env.IDLE_DATABASE_URL) cfg.database = process.env.IDLE_DATABASE_URL;
   return cfg;
-}
-
-let setting;
-function repoSetting() {
-  if (!setting) {
-    const top = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: workdir(), encoding: 'utf8' }).stdout?.trim();
-    const file = top && join(top, '.idle.json');
-    setting = file && existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
-  }
-  return setting;
 }
 
 // The shell commands that verify a project's work — configured on this machine,
@@ -37,18 +22,17 @@ export function checksFor(project) {
 }
 
 export function mode() {
-  const cfg = config();
-  return cfg.backend === 'linear' ? 'linear' : cfg.database ? 'shared' : 'local';
+  return config().database ? 'shared' : 'local';
 }
 
 export async function withStore(fn) {
-  const storage = await import(config().backend === 'linear' ? './linear.mjs' : './sql.mjs');
+  const storage = await import('./sql.mjs');
   return storage.withData((data) => fn(records(data)));
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function alive(pid) {
+export function alive(pid) {
   try { process.kill(pid, 0); return true; } catch (err) { return err.code === 'EPERM'; }
 }
 

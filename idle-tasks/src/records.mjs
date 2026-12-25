@@ -40,7 +40,9 @@ export function records(data) {
       .sort((a, b) => b.touched - a.touched),
     ready: ({ project = null, root = null }) => tasks
       .filter((t) => ready(t) && (project === null || t.project === project) && (root === null || t.root === root)).sort(byCreated).map(pick('id', 'root', 'title', 'scope')),
-    liveClaims: (root) => tasks.filter((t) => t.root === root && live(t)).map(pick('id', 'title', 'claimed_by', 'scope', 'claim_expires')),
+    // In one tree, or across the project: scopes clash across trees too.
+    liveClaims: ({ root = null, project = null }) => tasks.filter((t) => live(t) && (root === null || t.root === root) && (project === null || t.project === project))
+      .map(pick('id', 'root', 'title', 'claimed_by', 'scope', 'claim_expires', 'metadata')),
     similarTasks: ({ title, root, project }) => similar(tasks.filter((t) => !['done', 'archived'].includes(t.status)
       && (root !== null ? t.root === root : t.project === project && !t.parent)), title, 'title').map(pick('id', 'title', 'status')),
     insertTask: (fields) => {

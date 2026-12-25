@@ -9,17 +9,6 @@
           }
         ]
       }
-    ],
-    "PostToolUse": [
-      {
-        "matcher": "Edit|Write|MultiEdit|NotebookEdit|apply_patch",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash -lc 'for root in \"${CLAUDE_PLUGIN_ROOT:-}\" \"${CODEX_PLUGIN_ROOT:-}\" \"$HOME\"/.claude/plugins/cache/idle-agent-tools/idle-skills/* \"$HOME\"/.codex/plugins/cache/idle-agent-tools/idle-skills/* \"$HOME\"/.codex/plugins/cache/idle-agent-tools/*/idle-skills/*; do [ -n \"$root\" ] || continue; script=\"$root/hooks/edit-streak.sh\"; if [ -f \"$script\" ]; then exec bash \"$script\" codex; fi; done; exit 0'"
-          }
-        ]
-      }
     ]
   }
 }

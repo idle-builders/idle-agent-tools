@@ -21,8 +21,9 @@ if (!resolvable('@electric-sql/pglite') && !existsSync(join(ROOT, 'node_modules'
   if (install.status !== 0) { process.stderr.write('idle: npm install failed\n'); process.exit(2); }
 }
 
-const { OPS, Refused, runOp } = await import('../src/ops.mjs');
-const { context } = await import('../src/context.mjs');
+const { OPS: ALL, Refused, runOp } = await import('../src/ops.mjs');
+const OPS = ALL.filter((o) => !o.appOnly); // the card's own operation is not the CLI's
+const { context, sessionHere } = await import('../src/context.mjs');
 
 function help(op) {
   if (!op) {
@@ -68,7 +69,7 @@ if (!op) { console.error(`unknown operation "${name}"\n\n${help()}`); process.ex
 
 try {
   const input = parse(op, rest);
-  const result = await runOp(op, input, context(input));
+  const result = await runOp(op, input, context(input, undefined, sessionHere()));
   console.log(typeof result === 'string' ? result : JSON.stringify(result, null, 2));
 } catch (err) {
   if (err instanceof Refused) { console.error(`refused: ${err.message}`); process.exit(1); }

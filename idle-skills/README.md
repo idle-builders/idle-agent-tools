@@ -27,9 +27,8 @@ The skills run on their own: the plan and the briefs the lead writes carry every
 |---|---|
 | [`skills/`](skills/) | The 8 workflow skills (`SKILL.md`, [Agent Skills](https://agents.md/) standard) |
 | [`.codex/automations/`](.codex/automations/), [`sidecars/`](sidecars/) | The weekly `/self-improve` run for Codex and Antigravity (`/schedule` in Claude Code) |
-| [`hooks/`](hooks/) | Session-start, edit-streak and thrash guards (Claude, Cursor, Gemini, Copilot, Codex, opencode) |
-| [`.claude-plugin/`](.claude-plugin/), [`.codex-plugin/`](.codex-plugin/), [`.cursor-plugin/`](.cursor-plugin/), [`plugin.json`](plugin.json), [`apm.yml`](apm.yml) | Plugin manifests for Claude Code, Codex, Cursor, Antigravity and APM |
-| [`.opencode/plugins/pipeline.js`](.opencode/plugins/pipeline.js) | opencode post-edit plugin |
+| [`hooks/`](hooks/) | Session-start guidance (Claude, Cursor, Codex) |
+| [`.claude-plugin/`](.claude-plugin/), [`.codex-plugin/`](.codex-plugin/), [`.cursor-plugin/`](.cursor-plugin/), [`plugin.json`](plugin.json) | Plugin manifests for Claude Code, Codex, Cursor and Antigravity |
 | [`pipeline.config.example.yml`](pipeline.config.example.yml) | The repository's settings: verify command, tier, design system, VCS |
 
 ## Install

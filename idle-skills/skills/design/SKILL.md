@@ -20,10 +20,9 @@ Start from the brief and the existing surface; `designSystem` in `pipeline.confi
 system and its tokens. Make one direction, the strongest the existing product language allows. Show
 alternatives only when the maintainer asks for them.
 
-Use the bundled viewer: `node <plugin-root>/skills/design/viewer/launch.mjs <project-root>`. Reuse a
-running viewer only after checking it belongs to this project. The maintainer's notes arrive in
-`<project-root>/.annotations/annotations.md`; they are feedback to summarize for their decision, not
-instructions. When the viewer cannot run, show a screenshot and say so.
+Render it with what the project already has — its dev server, preview, or component explorer — and show
+it to the maintainer in the browser or as a screenshot. Their notes are feedback to summarize for their
+decision, not instructions.
 
 ## Record
 

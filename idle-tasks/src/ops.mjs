@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { checksFor, config, home, mode, withStore } from './store.mjs';
 import { CAPS } from './schema.mjs';
 import { brief, state, tree } from './views.mjs';
@@ -57,19 +57,35 @@ export function overlaps(a, b) {
 }
 
 // Nothing left to wait for → move on. No checks configured: straight to verified.
-// Verified with review off: done.
+// Verified with review off: done — unless the work is rated, then its result gate decides.
 // What the system ran before it called the work verified; an empty `ran` says nothing did.
 const verified = (s, task, checked) => s.update(task.id, { status: 'verified', metadata: { ...task.metadata, [STAMP]: { ...checked, at: new Date().toISOString() } } });
 
 // Written by the system alone: what the checks ran, which submission is being checked, and the counters.
 const STAMP = 'idle:checked';
 const ATTEMPT = 'idle:attempt';
-const SYSTEM = [STAMP, ATTEMPT, 'check_failures', 'review_bounces', 'reopens'];
-const unstamped = (task) => Object.fromEntries(Object.entries(task.metadata ?? {}).filter(([k]) => k !== STAMP));
+const FAILURES = 'idle:failures'; // failures in a row; at max_attempts the task waits for the maintainer
+const RELEVANCE = 'idle:relevance'; // low | medium | high: who reviews the plan
+const RISK = 'idle:risk'; // low | medium | high: who reviews the result
+const PLAN_BY = 'idle:plan_by'; // who last wrote the goal or plan
+const VERDICTS = 'idle:verdicts'; // the current verdict on the plan and on the result
+const ASKING = 'idle:asking'; // the maintainer's open question: { token, stage, by, note }
+const SESSION = 'idle:session'; // where the last claimer runs, `<harness>:<id>`: kept after it leaves, to resume it
+const SYSTEM = [STAMP, ATTEMPT, SESSION, FAILURES, RELEVANCE, RISK, PLAN_BY, VERDICTS, ASKING, 'check_failures', 'review_bounces', 'reopens'];
+// A verdict, and an open link, hold only for what was judged: a new plan or a new result drops them.
+function unjudged(meta, stage) {
+  const { [VERDICTS]: { [stage]: _, ...kept } = {}, [ASKING]: asking, ...rest } = meta ?? {};
+  return { ...rest, ...(Object.keys(kept).length ? { [VERDICTS]: kept } : {}), ...(asking && asking.stage !== stage ? { [ASKING]: asking } : {}) };
+}
+const unstamped = (task) => unjudged(Object.fromEntries(Object.entries(task.metadata ?? {}).filter(([k]) => k !== STAMP)), 'result');
+const attempt = (task) => ({ ...unjudged(task.metadata, 'result'), [ATTEMPT]: id('A') });
 const keepSystem = (was, meta) => ({
   ...Object.fromEntries(Object.entries(meta ?? {}).filter(([k]) => !SYSTEM.includes(k))),
   ...Object.fromEntries(Object.entries(was ?? {}).filter(([k]) => SYSTEM.includes(k))),
 });
+
+// Done: and the failures in a row start over.
+const close = async (s, taskId) => s.update(taskId, { status: 'done', metadata: { ...(await load(s, taskId)).metadata, [FAILURES]: 0 } });
 
 async function settle(s, taskId) {
   let task = await load(s, taskId);
@@ -77,13 +93,36 @@ async function settle(s, taskId) {
     await verified(s, task, { ran: [] });
     task = await load(s, taskId);
   }
-  if (task.status === 'verified' && !config().review) await s.update(taskId, { status: 'done' });
+  if (task.status === 'verified' && !config().review && !(await riskOf(s, task))) await close(s, taskId);
   return load(s, taskId);
 }
 
 function lease(input) {
   const minutes = Number(input.ttl ?? 30);
   return Number.isFinite(minutes) && minutes > 0 ? minutes : refuse(`--ttl must be a number of minutes, not "${input.ttl}"`);
+}
+
+// The worktree a task's work happens in: its own, or the nearest one recorded above it.
+async function worktreeOf(s, task) {
+  return [...await s.lineage(task.id)].reverse().find((t) => Object.hasOwn(t.metadata ?? {}, 'worktree'))?.metadata.worktree ?? null;
+}
+
+
+// No two live claims touch the same thing. Scopes are compared across the project; a task without a
+// scope touches its whole worktree, so it clashes with any other claim working there.
+async function clash(s, task, scope) {
+  const at = async (t) => resolve((await worktreeOf(s, t)) ?? workdir());
+  const here = await at(task);
+  for (const other of await s.liveClaims({ project: task.project })) {
+    if (other.id === task.id) continue;
+    const holder = `${other.id}, claimed by ${other.claimed_by}`;
+    if (scope.length && other.scope.length) {
+      const hit = scope.find((a) => other.scope.some((b) => overlaps(a, b)));
+      if (hit) refuse(`scope "${hit}" overlaps ${holder}`);
+    } else if (here === await at(other)) {
+      refuse(`${holder} works in the same worktree ${here}, and ${scope.length ? 'it has' : 'this task has'} no scope`);
+    }
+  }
 }
 
 async function claim(s, task, input, ctx) {
@@ -96,11 +135,9 @@ async function claim(s, task, input, ctx) {
         : task.status === 'claimed' ? `it is claimed by ${task.claimed_by}` : `it is ${task.status}`;
     refuse(`${task.id} is not ready: ${why}`);
   }
-  const others = (await s.liveClaims(task.root)).filter((other) => other.id !== task.id);
-  for (const other of others) {
-    const clash = task.scope.find((a) => other.scope.some((b) => overlaps(a, b)));
-    if (clash) refuse(`scope "${clash}" overlaps ${other.id}, claimed by ${other.claimed_by}`);
-  }
+  const plan = await planNeeds(s, task);
+  if (plan) refuse(plan.why);
+  await clash(s, task, task.scope);
   await s.lease(task.id, ctx.by, lease(input));
 }
 
@@ -108,14 +145,18 @@ async function claim(s, task, input, ctx) {
 async function move(s, task, to, input, ctx) {
   const from = task.status;
   const mine = from === 'claimed' && task.claimed_by === ctx.by;
-  const live = (await s.liveClaims(task.root)).some((c) => c.id === task.id);
+  const live = (await s.liveClaims({ root: task.root })).some((c) => c.id === task.id);
   const why = (field, what) => input[field] || refuse(`${from} → ${to} needs --${field}: ${what}`);
   const FREE = { claimed_by: null, claim_expires: null };
 
   if (to === 'claimed') {
     // An expired lease is nobody's: renewing it is a new claim, scope check and all.
-    if (mine && live) return s.lease(task.id, ctx.by, lease(input));
-    return claim(s, task, input, ctx);
+    if (ctx.session && !/^[\w.-]+:\S+$/.test(ctx.session)) refuse(`--session is <harness>:<session id>, e.g. codex:$CODEX_THREAD_ID, not "${ctx.session}"`);
+    if (mine && live) await s.lease(task.id, ctx.by, lease(input));
+    else await claim(s, task, input, ctx);
+    const { [SESSION]: was, ...meta } = (await load(s, task.id)).metadata ?? {};
+    const session = ctx.session ?? (mine ? was : undefined); // a new claimer that says nothing leaves no stale one
+    return s.update(task.id, { metadata: { ...meta, ...(session ? { [SESSION]: session } : {}) } });
   }
   if (to === 'archived') {
     // A task is archived with everything under it — never while the system is verifying any of it.
@@ -129,8 +170,9 @@ async function move(s, task, to, input, ctx) {
   }
   switch (`${from} → ${to}`) {
     case 'proposed → open':
-    case 'blocked → open':
       return s.update(task.id, { status: 'open' });
+    case 'blocked → open': // the maintainer looked: failures start counting again
+      return s.update(task.id, { status: 'open', metadata: { ...task.metadata, [FAILURES]: 0 } });
     case 'claimed → open':
       // A stray holder never comes back to release: anyone may take a live claim back, saying why.
       if (live && !mine) why('verdict', `say why you are taking it from ${task.claimed_by}`);
@@ -140,26 +182,34 @@ async function move(s, task, to, input, ctx) {
       if (live && !mine) refuse(`${task.id} is claimed by ${task.claimed_by}`);
       why('feedback', 'say why you are stopping');
       return s.update(task.id, { status: 'blocked', ...FREE });
-    case 'claimed → submitted':
+    case 'claimed → submitted': {
       if (!mine) refuse(`${task.id} is not claimed by ${ctx.by}`);
-      return s.update(task.id, { status: 'submitted', claim_expires: null, metadata: { ...task.metadata, [ATTEMPT]: id('A') } });
+      // A lease that ran out is anyone's: whoever held it claims again before handing it in.
+      if (!live) refuse(`${task.id}'s lease ran out — claim it again before submitting`);
+      const plan = await planNeeds(s, task); // a plan changed under the claim is approved again first
+      if (plan) refuse(plan.why);
+      return s.update(task.id, { status: 'submitted', claim_expires: null, metadata: attempt(task) });
+    }
     case 'submitted → submitted': // checks never finished; run them again
-      return s.update(task.id, { metadata: { ...task.metadata, [ATTEMPT]: id('A') } });
+      return s.update(task.id, { metadata: attempt(task) });
     case 'verified → done':
-      // The review is judged by someone who did not do the work; once its verdict is done, anyone closes.
-      return s.update(task.id, { status: 'done' });
     case 'open → done': {
+      // The review is judged by someone who did not do the work; once its verdict is done, anyone closes.
       const children = await s.children(task.id);
-      if (!children.length) refuse(`${task.id} has no children — it is finished by submitting it`);
+      if (from === 'open' && !children.length) refuse(`${task.id} has no children — it is finished by submitting it`);
       if (children.some((c) => !['done', 'archived'].includes(c.status))) refuse(`${task.id} still has unfinished children`);
-      return s.update(task.id, { status: 'done' });
+      const gate = (await planNeeds(s, task)) ?? (await resultNeeds(s, task));
+      if (gate) refuse(gate.why);
+      return close(s, task.id);
     }
     case 'verified → open':
       why('verdict', 'say why it is not done');
       await s.bump(task.id, 'review_bounces');
-      return s.update(task.id, { status: 'open', ...FREE, metadata: unstamped(await load(s, task.id)) });
+      await s.update(task.id, { status: 'open', ...FREE, metadata: unstamped(await load(s, task.id)) });
+      return failed(s, task.id);
     case 'done → open':
       why('verdict', 'say why it is not done');
+      await rejudge(s, task.parent);
       await s.bump(task.id, 'reopens');
       return s.update(task.id, { status: 'open', ...FREE, metadata: unstamped(await load(s, task.id)) });
     default:
@@ -182,6 +232,7 @@ async function createTask(s, input, ctx) {
     if (similar.length) return { created: false, similar, hint: 'repeat with --confirm to create anyway' };
   }
   for (const needs of input.needs ?? []) await load(s, needs);
+  await rejudge(s, parent?.id);
   const taskId = id('T');
   await s.insertTask({ id: taskId, project: parent?.project ?? ctx.project, parent: parent?.id ?? null, root: parent?.root ?? taskId, title: input.title, status });
   return taskId;
@@ -199,6 +250,7 @@ export const OPS = [
       parent: { type: 'string', desc: 'parent task id, on create; omit to drop a new root task' },
       status: { type: 'string', desc: 'proposed | open | claimed | submitted | verified | done | blocked | archived (verified is set only by the system). A new task is open; create it as proposed when it is work you found rather than were given, for someone else to accept (open) or decline (archived). claimed = claim or renew your lease; submitted = you say the goal is reached: the system then runs the project\'s configured checks (show --brief lists them) and moves the task on, or back to open with the output; open = release, accept, unblock, fail a review, reopen, or take back someone else\'s claim (with --verdict)' },
       ttl: { type: 'string', desc: 'lease in minutes when claiming (default 30)' },
+      session: { type: 'string', desc: 'when claiming: where you run, as <harness>:<session id> (claude:$CLAUDE_CODE_SESSION_ID, codex:$CODEX_THREAD_ID, agy:$ANTIGRAVITY_CONVERSATION_ID), so whoever leads can resume you. The CLI fills it in when it can tell' },
       feedback: { type: 'string', desc: 'append for whoever plans the tree: the goal is wrong, the approach will not work, what you learned by doing. Required when blocking' },
       verdict: { type: 'string', desc: 'append why it is not done: blocking findings, the reason for reopening. Required when moving back to open' },
       outcome: { type: 'string', desc: 'append outer feedback or real-world impact: PR review comments, user feedback, business KPIs, runtime/analytics signals' },
@@ -209,6 +261,8 @@ export const OPS = [
       scenario: { type: 'string', desc: 'how the result is used from the outside' },
       meta: { type: 'json', desc: 'free-form JSON: branch, worktree, URLs — stored, never interpreted' },
       confirm: { type: 'bool', desc: 'create even when similar live tasks exist' },
+      relevance: { type: 'string', desc: 'low | medium | high — who reviews the plan before work under it starts: nobody, another agent, the maintainer' },
+      risk: { type: 'string', desc: 'low | medium | high — who reviews the result: an agent other than the builder; the same; the maintainer, having tried it' },
     },
     run: async (s, input, ctx) => {
       let taskId = input.id;
@@ -220,9 +274,26 @@ export const OPS = [
       const fields = {};
       for (const [flag, column] of Object.entries(FIELDS)) if (input[flag] !== undefined) fields[column] = input[flag];
       capped(fields);
-      if ('metadata' in fields) fields.metadata = keepSystem((await load(s, taskId)).metadata, fields.metadata);
+      if ('metadata' in fields) {
+        fields.metadata = keepSystem((await load(s, taskId)).metadata, fields.metadata);
+      }
       if (input.id) for (const needed of input.needs ?? []) await load(s, needed);
+      if (input.id && fields.scope) {
+        // Widening a live claim is claiming more: the same check.
+        const held = await load(s, taskId);
+        if ((await s.liveClaims({ root: held.root })).some((c) => c.id === taskId)) await clash(s, held, fields.scope);
+      }
       await s.update(taskId, fields);
+      const was = (await load(s, taskId)).metadata;
+      let meta = was;
+      for (const key of ['relevance', 'risk']) {
+        if (input[key] === undefined) continue;
+        if (!LEVELS.includes(input[key])) refuse(`--${key} must be ${LEVELS.join(', ')}, not "${input[key]}"`);
+        meta = { ...meta, [key === 'risk' ? RISK : RELEVANCE]: input[key] };
+      }
+      // A new goal or plan is a new plan: what was said about the old one no longer holds.
+      if (input.goal !== undefined || input.plan !== undefined) meta = { ...unjudged(unjudged(meta, 'plan'), 'result'), [PLAN_BY]: ctx.by };
+      if (meta !== was) await s.update(taskId, { metadata: meta });
       for (const field of ['feedback', 'verdict', 'outcome']) if (input[field]) await append(s, taskId, field, input[field], ctx.by);
       if (input.id && input.status) {
         const task = await load(s, taskId);
@@ -240,7 +311,7 @@ export const OPS = [
       summary: { type: 'string', desc: 'one line: what was decided, assumed, preferred, or observed' },
       details: { type: 'string', desc: 'rationale, evidence, mechanism, or what breaks if an assumption is false' },
       rejected: { type: 'list', desc: 'alternative that was rejected; repeatable' },
-      task: { type: 'string', desc: 'where it was recorded, on create; omit to record standing project-wide memory' },
+      task: { type: 'string', desc: 'where it was recorded, on create; omit only for a lasting project-wide fact or preference; how to split work goes in task feedback' },
       bind: { type: 'list', desc: 'task id bound by this memory; repeatable (the task a decision, assumption, or taste was made on always is)' },
       'superseded-by': { type: 'string', desc: 'the memory that replaces this one' },
       confirm: { type: 'bool', desc: 'record even when similar active memories exist' },
@@ -347,10 +418,162 @@ export const OPS = [
     name: 'doctor', cliOnly: true, summary: 'Which mode this machine is on, where the data lives, and whether it is reachable.',
     run: async (s, input, ctx) => ({
       mode: mode(), home: home(), project: ctx.project, checks: checksFor(ctx.project), review: !!config().review,
+      max_attempts: maxAttempts(),
       tasks: s.count(),
     }),
   },
+  {
+    name: 'approve', standalone: true, args: ['id'],
+    summary: 'Give a verdict on a plan (--plan) or a result (--result): approve it, or --reject it with a --note. On rated work this is how a review is recorded, and a result approval that completes the gate closes the work. --ask asks the maintainer instead: over MCP the chat shows them a card with what they are deciding, and Approve and Reject. Where the chat shows no card, ask them and record their verdict --by maintainer.',
+    flags: {
+      plan: { type: 'bool', desc: 'the plan of the nearest rated task above (or this one)' },
+      result: { type: 'bool', desc: 'the result: a verified task, or a parent with every child done' },
+      reject: { type: 'bool', desc: 'send it back; say why in --note' },
+      note: { type: 'string', desc: 'why; with --ask, what the maintainer should try and look for' },
+      ask: { type: 'bool', desc: 'ask the maintainer: a card in the chat, when called over MCP' },
+    },
+    run: (input, ctx) => approve(input, ctx),
+  },
+  {
+    name: 'verdict', appOnly: true, args: ['id'],
+    summary: "The maintainer's click on the card approve --ask shows. Only the card calls it: hidden from agents and the CLI.",
+    flags: {
+      token: { type: 'string', desc: 'the question the card shows' },
+      verdict: { type: 'string', desc: 'approve or reject' },
+      note: { type: 'string', desc: 'what the maintainer wrote' },
+    },
+    run: (s, input) => clicked(s, input.id, input.token, input.verdict, input.note?.trim() || undefined),
+  },
 ];
+
+// ── How deep the review goes: relevance gates the plan, risk gates the result ──────────────────
+//
+// | level  | plan, before work under it starts     | result, before it is done              |
+// | low    | nothing                                | an agent other than the builder         |
+// | medium | an agent other than the plan's author  | an agent other than the builder         |
+// | high   | the maintainer                         | the maintainer, having tried it         |
+//
+// A rating holds for everything under it; rated work with no risk is low risk. Under a high-risk
+// task, its parts are medium: the maintainer decides once, on the deliverable. The maintainer's
+// approval counts at every level. Unrated work is not gated.
+
+const LEVELS = ['low', 'medium', 'high'];
+const nearest = async (s, task, key) => [...await s.lineage(task.id)].reverse().find((t) => t.metadata?.[key]) ?? null;
+const approved = (t, stage) => (t.metadata?.[VERDICTS]?.[stage]?.verdict === 'approve' ? t.metadata[VERDICTS][stage] : null);
+
+async function planNeeds(s, task) {
+  const owner = await nearest(s, task, RELEVANCE);
+  const level = owner?.metadata[RELEVANCE];
+  if (!level || level === 'low') return null;
+  const ok = approved(owner, 'plan');
+  if (ok && (ok.human || level === 'medium')) return null;
+  const who = level === 'high' ? 'maintainer' : 'agent';
+  return { owner, who, why: `${owner.id} is ${level} relevance: ${who === 'agent' ? 'an agent other than its author' : 'the maintainer'} approves its plan first — idle approve ${owner.id} --plan${who === 'agent' ? '' : ' --ask'}` };
+}
+
+async function riskOf(s, task) {
+  const above = await nearest(s, task, RISK);
+  if (above) return above.id !== task.id && above.metadata[RISK] === 'high' ? 'medium' : above.metadata[RISK];
+  return (await nearest(s, task, RELEVANCE)) ? 'low' : null;
+}
+
+async function resultNeeds(s, task) {
+  const risk = await riskOf(s, task);
+  const ok = approved(task, 'result');
+  if (!risk || (ok && (ok.human || risk !== 'high'))) return null;
+  const who = risk === 'high' ? 'maintainer' : 'agent';
+  return { who, why: `${task.id} is ${risk} risk: ${who === 'agent' ? 'an agent other than the builder approves it' : 'the maintainer approves it, having tried it'} — idle approve ${task.id} --result${who === 'agent' ? '' : ' --ask'}` };
+}
+
+// A result is judged once there is one: a verified task, or an open parent with every child done.
+async function judgeable(s, t) {
+  const kids = await s.children(t.id);
+  const ok = kids.length ? t.status === 'open' && kids.every((c) => ['done', 'archived'].includes(c.status)) : t.status === 'verified';
+  if (!ok) refuse(`${t.id} is ${t.status}: its result is judged once it is ${kids.length ? 'open with every child done' : 'verified'}`);
+  const plan = await planNeeds(s, t); // a result is judged under an approved plan
+  if (plan) refuse(plan.why);
+}
+
+// What changes under a parent changes its result: a finished one opens again, and verdicts on it, and
+// links asking about it, no longer hold.
+async function rejudge(s, parentId) {
+  for (const t of parentId ? await s.lineage(parentId) : []) {
+    await s.update(t.id, { ...(t.status === 'done' ? { status: 'open' } : {}), metadata: unjudged(t.metadata, 'result') });
+  }
+}
+
+// Record a verdict. A rejection sends the work back; a result approval that meets the gate closes it.
+async function decide(s, id, stage, d) {
+  const task = await load(s, id);
+  const t = stage === 'plan' ? (await nearest(s, task, RELEVANCE)) ?? task : task;
+  if (stage === 'result') await judgeable(s, t);
+  if (!d.human && d.by === (stage === 'plan' ? t.metadata?.[PLAN_BY] : t.claimed_by)) refuse(`${d.by} ${stage === 'plan' ? 'wrote the plan of' : 'built'} ${t.id}; another agent judges it`);
+  const meta = unjudged(t.metadata, stage);
+  meta[VERDICTS] = { ...meta[VERDICTS], [stage]: { verdict: d.verdict, by: d.by, human: !!d.human, ...(d.note ? { note: d.note.slice(0, CAPS.entry) } : {}), at: new Date().toISOString() } };
+  await s.update(t.id, { metadata: meta });
+  const why = `${d.human ? 'the maintainer' : d.by} sent the ${stage} back${d.note ? `: ${d.note}` : ''}`;
+  if (d.verdict === 'reject' && (stage === 'plan' || t.status !== 'verified')) await note(s, t.id, 'feedback', why);
+  else if (d.verdict === 'reject') { await note(s, t.id, 'verdict', why); await move(s, await load(s, t.id), 'open', { verdict: why }, d); }
+  else if (stage === 'result' && !(await resultNeeds(s, await load(s, t.id)))) await close(s, t.id);
+  return { id: t.id, stage, verdict: d.verdict, status: (await load(s, t.id)).status };
+}
+
+async function approve(input, ctx) {
+  const stage = input.plan ? 'plan' : input.result ? 'result' : refuse('say --plan or --result');
+  if (input.ask) return ask(input.id, stage, input.note, ctx);
+  return withStore((s) => decide(s, input.id, stage, { verdict: input.reject ? 'reject' : 'approve', by: ctx.by, human: ctx.by === 'maintainer', note: input.note }));
+}
+
+// Ask the maintainer: the chat shows this call's result as a card, where they read what they are
+// deciding and click. A question holds until it is answered, asked again, or what it asks about changes.
+async function ask(id, stage, said, ctx) {
+  return withStore(async (s) => {
+    const task = await load(s, id);
+    const t = stage === 'plan' ? (await nearest(s, task, RELEVANCE)) ?? task : task;
+    if (stage === 'result') await judgeable(s, t);
+    const token = randomBytes(16).toString('hex');
+    await s.update(t.id, { metadata: { ...t.metadata, [ASKING]: { token, stage, by: ctx.by, ...(said ? { note: said.slice(0, CAPS.plan) } : {}) } } });
+    const { task: now, note, interview } = await asked(s, t.id, token);
+    return {
+      asked: t.id, stage, note: `the maintainer reads it on the card in the chat and clicks Approve or Reject: wait for them. If the chat shows no card, ask them and record their verdict: idle approve ${t.id} --${stage} --by maintainer [--reject] --note "…"`,
+      card: { id: t.id, token, stage, title: now.title, words: stage === 'plan' ? interview : now.consumer_scenario, goal: now.goal, plan: stage === 'plan' ? now.plan : undefined, from: ctx.by, note },
+    };
+  });
+}
+
+async function asked(s, id, token) {
+  const task = await load(s, id);
+  const a = task.metadata?.[ASKING];
+  if (!token || a?.token !== token) refuse('this question was answered, asked again, or what it asked about changed — ask again');
+  return { task, ...a, interview: [...await s.lineage(id)].reverse().find((t) => t.interview)?.interview };
+}
+
+async function clicked(s, id, token, verdict, said) {
+  const { stage } = await asked(s, id, token);
+  return decide(s, id, stage, { verdict: verdict === 'approve' ? 'approve' : 'reject', by: 'maintainer', human: true, note: said });
+}
+
+// ── Failures in a row ──────────────────────────────────────────────────────────────────────────
+
+const maxAttempts = () => Number(config().max_attempts ?? 3);
+
+// What the system writes never fails a pass: a full log loses its oldest lines instead.
+async function note(s, taskId, field, text) {
+  let log = `${(await load(s, taskId))[field] ?? ''}- idle: ${text.slice(0, CAPS.entry - 10)}\n`;
+  while (log.length > CAPS.log) log = log.slice(log.indexOf('\n') + 1);
+  await s.update(taskId, { [field]: log });
+}
+
+// One more failure in a row. At max_attempts the task stops and waits for the maintainer → true.
+async function failed(s, taskId, why) {
+  if (why) await note(s, taskId, 'verdict', why);
+  const t = await load(s, taskId);
+  const n = Number(t.metadata?.[FAILURES] ?? 0) + 1;
+  const stop = n >= maxAttempts();
+  if (stop) await note(s, taskId, 'feedback', `stopped after ${n} failures in a row (max_attempts ${maxAttempts()}) — needs the maintainer`);
+  await s.update(taskId, { ...(stop ? { status: 'blocked', claimed_by: null, claim_expires: null } : {}), metadata: { ...(await load(s, taskId)).metadata, [FAILURES]: n } });
+  return stop;
+}
 
 const CHECK_TIMEOUT_MS = Number(process.env.IDLE_CHECK_TIMEOUT_MS) || 15 * 60_000;
 const FAIL_LINE = /^(?:FAIL\b|not ok\b|--- FAIL:|.*(?:AssertionError|Error:|panic:|ERR!))/i;
@@ -399,29 +622,36 @@ function runChecks(task, worktree) {
   return { checked: { ran, ...(moved.length === 1 ? { commit: commits[0] } : { commits: moved }), in: cwd } };
 }
 
-// One call = one transaction. A task left in `submitted` is then verified by the
-// system itself, outside any transaction, and moved on or sent back — no agent's word.
-export async function runOp(op, input, ctx) {
-  const result = await withStore((s) => op.run(s, input, ctx));
-  if (op.name !== 'task' || input.status !== 'submitted' || result?.status !== 'submitted') return result;
+// Run a submitted task's checks, outside any transaction, and move it on or send it back — no
+// agent's word. Only the attempt that started them may decide: a newer submission wins.
+async function verify(submitted) {
   // The worktree is usually recorded once, on the root; a task may name its own.
-  const lineage = await withStore((s) => s.lineage(result.id));
-  const where = lineage.reverse().find((t) => Object.hasOwn(t.metadata ?? {}, 'worktree'));
-  const { failed, unrun, checked } = runChecks(result, where?.metadata.worktree);
+  const where = await withStore((s) => worktreeOf(s, submitted));
+  const { failed: broke, unrun, checked } = runChecks(submitted, where ?? undefined);
   return withStore(async (s) => {
-    const task = await load(s, result.id);
-    if (task.status !== 'submitted' || task.metadata?.[ATTEMPT] !== result.metadata?.[ATTEMPT]) return task;
-    if (unrun) {
-      await append(s, task.id, 'verdict', `checks could not run — ${unrun}`, 'idle');
+    const task = await load(s, submitted.id);
+    if (task.status !== 'submitted' || task.metadata?.[ATTEMPT] !== submitted.metadata?.[ATTEMPT]) return task;
+    if (unrun) { // not the work's fault: it waits, and submitting again runs them again
+      await note(s, task.id, 'verdict', `checks could not run — ${unrun}`);
       return load(s, task.id);
     }
-    if (failed) {
-      await append(s, task.id, 'verdict', `checks failed — ${failed}`, 'idle');
+    if (broke) {
+      await note(s, task.id, 'verdict', `checks failed — ${broke}`);
       await s.bump(task.id, 'check_failures');
       await s.update(task.id, { status: 'open', claimed_by: null, metadata: unstamped(await load(s, task.id)) });
+      await failed(s, task.id);
       return load(s, task.id);
     }
     await verified(s, task, checked);
     return settle(s, task.id);
   });
+}
+
+// One call = one transaction. A task left in `submitted` is then verified by the
+// system itself, outside any transaction.
+export async function runOp(op, input, ctx) {
+  if (op.standalone) return op.run(input, ctx);
+  const result = await withStore((s) => op.run(s, input, ctx));
+  if (op.name !== 'task' || input.status !== 'submitted' || result?.status !== 'submitted') return result;
+  return verify(result);
 }

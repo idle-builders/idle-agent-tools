@@ -3,7 +3,7 @@
 // The workflow skills know no tracker; this is how a lead learns there is one,
 // however its skill was started.
 //
-// Usage: session-start.mjs <claude|cursor|gemini|copilot|codex>
+// Usage: session-start.mjs <claude|cursor|codex>
 // @lore: Codex 0.142.5 — SessionStart hook stdout marked failed, any JSON shape; keep codex output empty
 
 import { readFileSync } from 'node:fs';
@@ -18,13 +18,11 @@ const MESSAGE = 'idle-tasks is active: this project tracks its work in the recor
 const home = process.env.IDLE_HOME ?? join(homedir(), '.idle');
 let review = false;
 try { review = JSON.parse(readFileSync(join(home, 'config.json'), 'utf8')).review === true; } catch { /* no config: review is off */ }
-const TEXT = review ? MESSAGE : `${MESSAGE} Review is off on this machine, so submitted work becomes done without one: before any work is submitted, ask the maintainer to set "review": true in ~/.idle/config.json.`;
+const TEXT = review ? MESSAGE : `${MESSAGE} Review is off on this machine, so unrated submitted work becomes done without one: before unrated work is submitted, ask the maintainer to set "review": true in ~/.idle/config.json. Rated work is always reviewed.`;
 
 const shapes = {
   claude: { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: TEXT } },
   cursor: { additional_context: TEXT },
-  gemini: { hookSpecificOutput: { additionalContext: TEXT } },
-  copilot: { additionalContext: TEXT },
 };
 
 const shape = shapes[process.argv[2] ?? 'claude'];

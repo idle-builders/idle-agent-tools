@@ -20,9 +20,19 @@ export function project() {
   return process.env.IDLE_PROJECT || repository() || basename(resolve(workdir()));
 }
 
-export function context(input = {}, fallbackBy) {
+export function context(input = {}, fallbackBy, fallbackSession) {
   return {
     by: input.by ?? process.env.IDLE_BY ?? fallbackBy ?? userInfo().username,
     project: input.project ?? project(),
+    session: input.session ?? process.env.IDLE_SESSION ?? fallbackSession,
   };
+}
+
+// The session a shell command runs in, as `<harness>:<id>`, so others can resume it. Each harness sets
+// its own id for its shell, and a harness started from another one inherits the outer id too: with
+// more than one, this cannot tell which is the caller's, and says nothing.
+const OWN = { claude: 'CLAUDE_CODE_SESSION_ID', codex: 'CODEX_THREAD_ID', agy: 'ANTIGRAVITY_CONVERSATION_ID' };
+export function sessionHere() {
+  const found = Object.entries(OWN).filter(([, v]) => process.env[v]);
+  return found.length === 1 ? `${found[0][0]}:${process.env[found[0][1]]}` : undefined;
 }
