@@ -145,13 +145,12 @@ Propose each step, show what you would write, and write only what the maintainer
 The lead starts its own workers; the record never does. A worker needs nothing but its brief and its
 name: a subagent in your own harness, or an agent in another one, started from the shell in the task's
 worktree, in the background — every harness runs headless from its CLI, and they all read and write
-this record. Tell it which skill to load, then give it the brief. `env -u` hides your own session id
-from it, so the record learns its own:
+this record. Tell it which skill to load, then give it the brief:
 
 ```bash
-env -u CLAUDE_CODE_SESSION_ID -u CODEX_THREAD_ID -u ANTIGRAVITY_CONVERSATION_ID IDLE_BY=reviewer-1/codex codex exec -s workspace-write --add-dir ~/.idle --add-dir "$(git rev-parse --path-format=absolute --git-common-dir)" -C <worktree> "Load /review … $(idle show <id> --brief)"
-env -u CLAUDE_CODE_SESSION_ID -u CODEX_THREAD_ID -u ANTIGRAVITY_CONVERSATION_ID IDLE_BY=reviewer-1/claude claude -p --permission-mode auto --permission-prompts none "Load /review … $(idle show <id> --brief)"
-env -u CLAUDE_CODE_SESSION_ID -u CODEX_THREAD_ID -u ANTIGRAVITY_CONVERSATION_ID IDLE_BY=reviewer-1/agy agy --mode auto --settings '{"permissions":{"allow":["mcp(idle-tasks_idle/*)"]}}' -p "Load /review … $(idle show <id> --brief)"
+IDLE_BY=reviewer-1/codex codex exec -s workspace-write --add-dir ~/.idle --add-dir "$(git rev-parse --path-format=absolute --git-common-dir)" -C <worktree> "Load /review … $(idle show <id> --brief)"
+IDLE_BY=reviewer-1/claude claude -p --permission-mode auto --permission-prompts none "Load /review … $(idle show <id> --brief)"
+IDLE_BY=reviewer-1/agy agy --mode auto --settings '{"permissions":{"allow":["mcp(idle-tasks_idle/*)"]}}' -p "Load /review … $(idle show <id> --brief)"
 ```
 
 Headless, nobody answers a permission prompt: these flags let each run, commit from a worktree, and
@@ -159,21 +158,25 @@ reach the record.
 What the agent does shows in the record; if it stops without handing back, its claim runs out and
 anyone may claim the task.
 
-**Claim with your `session`** — where you run, as `<harness>:<id>`: `claude:$CLAUDE_CODE_SESSION_ID`,
-`codex:$CODEX_THREAD_ID`, `agy:$ANTIGRAVITY_CONVERSATION_ID`. The `idle` command fills it in when only
-one of those is set; over MCP, or when another harness started you and kept its id, say it. A subagent
-shares its lead's session. `show --state` lists it on the claim, and it stays after the agent leaves.
-To ask that agent something — why it stopped, what it found — resume its session headless, once it has
-stopped; it answers with everything it saw:
+## Asking whoever did it
+
+Whenever you write to the record, say where you run: `session`, as `claude:$CLAUDE_CODE_SESSION_ID`,
+`codex:$CODEX_THREAD_ID` or `agy:$ANTIGRAVITY_CONVERSATION_ID`. Your shell may also hold the id of a
+harness that started yours: give the one for the harness you are. A subagent gives its lead's. The record
+shows it next to your name, on claims, plans, memories, feedback and verdicts.
+
+When you want the background to something another agent wrote, ask them, as you would a colleague. They
+answer with everything they saw, also while they are working:
 
 ```bash
-claude -p -r <id> "…"
-codex exec resume <id> "…"
+claude -p -r <id> --fork-session "…"
+codex exec fork <id> "…"
 agy --conversation <id> -p "…"
 ```
 
-Resume to ask, never to continue: write what it tells you into the record, then start a fresh worker
-from the brief. A session that stopped carries whatever stopped it.
+Run it outside your sandbox if you have one: from inside, their session is not found. Say who you are and
+what you want to know, and put an answer others need in the record. To ask, not to hand over work: that
+goes to a fresh worker with the brief.
 
 ## Review depth
 

@@ -46,16 +46,14 @@ test('a claim its agent left is anyone\'s, says where it ran, and what keeps fai
   const { env, repo, run, task, create } = sandbox(() => ({ max_attempts: 2 }));
   const root = create('Left work', '--meta', JSON.stringify({ worktree: repo }));
   const work = create('Left behind', '--parent', root, '--goal', 'x', '--risk', 'low');
-  // Where each claimer runs: said on the claim, or read from the one harness id in its shell.
   task('--id', work, '--status', 'claimed', '--by', 'builder-1', '--session', 'claude:s-1');
   assert.match(run('show', root, '--state').out, /builder-1 \(claude:s-1\)/, 'whoever leads sees where to resume it');
   task('--id', work, '--status', 'claimed', '--ttl', '0.01', '--by', 'builder-1', '--session', 'claude:s-1'); // its agent stops here
   await wait(1000);
-  env.CODEX_THREAD_ID = 't-2';
-  task('--id', work, '--status', 'claimed', '--by', 'builder-2');
+  task('--id', work, '--status', 'claimed', '--by', 'builder-2', '--session', 'codex:t-2');
   assert.equal(run('show', work).json.task.metadata['idle:session'], 'codex:t-2', 'an expired claim is anyone\'s');
   for (let i = 1; i <= 2; i++) {
-    if (i > 1) task('--id', work, '--status', 'claimed', '--by', 'builder-2');
+    if (i > 1) task('--id', work, '--status', 'claimed', '--by', 'builder-2', '--session', 'codex:t-2');
     task('--id', work, '--status', 'submitted', '--by', 'builder-2');
     run('approve', work, '--result', '--reject', '--note', `not yet ${i}`, '--by', 'reviewer');
   }
@@ -63,10 +61,9 @@ test('a claim its agent left is anyone\'s, says where it ran, and what keeps fai
   assert.equal(stopped.status, 'blocked', 'what keeps failing waits for the maintainer');
   assert.match(run('show', root, '--state').out, new RegExp(`${work} blocked: \\*\\*Left behind\\*\\* — .*stopped after 2 failures in a row.* \\(last session codex:t-2\\)`), 'and the state shows why, and where it last ran');
   task('--id', work, '--status', 'open', '--by', 'maintainer');
-  delete env.CODEX_THREAD_ID;
-  env.CLAUDE_CODE_SESSION_ID = 's-3'; env.CODEX_THREAD_ID = 't-3'; // codex started from claude sees both ids: it cannot tell which is its own
+  env.CODEX_THREAD_ID = 't-3'; // only the agent says where it runs: nothing is guessed from its shell
   task('--id', work, '--status', 'claimed', '--by', 'builder-3');
-  assert.equal(run('show', work).json.task.metadata['idle:session'], undefined, 'and records none rather than a wrong one');
+  assert.equal(run('show', work).json.task.metadata['idle:session'], undefined, 'and a claimer that says nothing leaves none');
   assert.match(task('--id', work, '--status', 'claimed', '--by', 'builder-3', '--session', 'nowhere').err, /<harness>:<session id>/);
 });
 
@@ -172,4 +169,27 @@ test('where the chat shows no card, an agent records the maintainer\'s verdict',
   task('--id', t, '--status', 'submitted', '--by', 'builder');
   assert.equal(run('approve', t, '--result', '--by', 'maintainer').json.status, 'done');
   assert.equal(run('show', t).json.task.metadata['idle:verdicts'].result.human, true);
+});
+
+test('whoever wrote something can be asked about it: their session stands next to their name', () => {
+  const { repo, run, task, create } = sandbox(() => ({ review: true }));
+  const work = create('Ask me', '--meta', JSON.stringify({ worktree: repo }));
+  task('--id', work, '--goal', 'g', '--plan', 'the plan', '--by', 'lead', '--session', 'claude:s-lead');
+  run('memory', '--task', work, '--summary', 'Chose the boring way', '--by', 'lead', '--session', 'claude:s-lead');
+  run('memory', '--summary', 'Said without a session', '--kind', 'taste', '--by', 'someone');
+  task('--id', work, '--status', 'claimed', '--by', 'builder', '--session', 'agy:s-build');
+  task('--id', work, '--feedback', 'the plan misses a case', '--by', 'builder', '--session', 'agy:s-build');
+  task('--id', work, '--status', 'submitted', '--by', 'builder');
+  assert.match(run('show', work, '--state').out, /waiting for review: \*\*Ask me\*\* — built by builder \(agy:s-build\)/);
+  run('approve', work, '--result', '--reject', '--note', 'the case is still missing', '--by', 'reviewer', '--session', 'codex:s-review');
+
+  const brief = run('show', work, '--brief').out;
+  assert.match(brief, /the plan\n\n— lead \(claude:s-lead\)/);
+  assert.match(brief, /Chose the boring way — lead \(claude:s-lead\)/);
+  assert.match(brief, /Said without a session — someone\n/);
+  assert.match(brief, /reviewer \(codex:s-review\) sent the result back: the case is still missing/);
+  assert.match(run('show', work, '--state').out, /- builder \(agy:s-build\): the plan misses a case/);
+  assert.equal(run('show', work).json.memories[0].session, 'claude:s-lead');
+  assert.equal(run('list', '--memories', '--root', work).json[0].session, 'claude:s-lead');
+  assert.match(run('memory', '--summary', 'x', '--session', 'codex:').err, /<harness>:<session id>/, 'an empty id is not a session');
 });

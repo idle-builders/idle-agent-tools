@@ -66,6 +66,9 @@ const MIGRATIONS = [
   alter table tasks add column outcome text not null default ''
     check (char_length(outcome) <= ${CAPS.log});
   `,
+  `
+  alter table memories add column session text;
+  `,
 ];
 
 export async function migrate(q) {

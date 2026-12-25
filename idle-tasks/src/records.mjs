@@ -67,7 +67,7 @@ export function records(data) {
       memories.filter((m) => m.project === project && m.root === root && m.status === 'active' && (kind === null || m.kind === kind)), summary, 'summary',
     ).map(pick('id', 'kind', 'summary')),
     insertMemory: (fields) => {
-      const row = Object.assign({ id: null, project: null, root: null, task: null, kind: 'decision', summary: '', details: null, rejected: [], by: null, status: 'active', superseded_by: null, at: new Date() }, fields);
+      const row = Object.assign({ id: null, project: null, root: null, task: null, kind: 'decision', summary: '', details: null, rejected: [], by: null, session: null, status: 'active', superseded_by: null, at: new Date() }, fields);
       memories.push(row);
       data.dirty.add(row);
     },
@@ -87,7 +87,7 @@ export function records(data) {
           .filter((m) => (all || m.project === project) && (root === null || m.root === root)
             && has([m.summary, m.details, ...(m.rejected ?? [])]))
           .sort((a, b) => b.at - a.at).slice(0, 20)
-          .map(pick('id', 'root', 'task', 'kind', 'summary', 'details', 'rejected', 'by', 'status', 'superseded_by', 'at')),
+          .map(pick('id', 'root', 'task', 'kind', 'summary', 'details', 'rejected', 'by', 'session', 'status', 'superseded_by', 'at')),
       };
     },
 
