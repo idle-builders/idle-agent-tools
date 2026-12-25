@@ -165,3 +165,22 @@ test('a recorded worktree that is gone is never swapped for the main checkout', 
   assert.equal(after.status, 'submitted');
   assert.match(after.verdict, /could not run — the recorded worktree .*gone.* does not exist/);
 });
+
+test('a harness that starts the server outside the project gets the tools in its first list', async () => {
+  const { env } = sandbox();
+  for (const name of ['IDLE_PROJECT', 'IDLE_PROJECT_DIR', 'CLAUDE_PROJECT_DIR']) delete env[name];
+  const repo = mkdtempSync(join(tmpdir(), 'idle-repo-')); homes.push(repo);
+  spawnSync('git', ['init', '-q', repo]);
+  const start = async (answers) => {
+    const { ask, write, notices, close } = mcp(bin, env, env.IDLE_HOME); // no repository here
+    await ask('initialize', { protocolVersion: '2025-06-18', capabilities: { roots: {} }, clientInfo: { name: 'test-harness', version: '0' } });
+    write({ method: 'notifications/initialized' });
+    const list = ask('tools/list');
+    if (answers) { while (!notices.some((n) => n.method === 'roots/list')) await new Promise((done) => setTimeout(done, 20)); write({ id: 'roots', result: { roots: [{ uri: `file://${repo}` }] } }); }
+    const names = (await list).result.tools.map((t) => t.name);
+    await close();
+    return names;
+  };
+  assert.ok((await start(true)).includes('task'), 'the list waits for the project the harness names');
+  assert.deepEqual(await start(false), [], 'and a harness that never names one still gets an answer');
+});

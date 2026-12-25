@@ -59,6 +59,10 @@ export function serve() {
   // must not reach every project's tasks. Our own install folder says nothing about where the work is.
   const inRepository = () => !!process.env.IDLE_PROJECT || (resolve(workdir()) !== OWN_FOLDER && repository() !== null);
   let hidden = false;
+  // Some harnesses (Antigravity) fix a session's tools at the first list, so that list waits for the
+  // workspace root — not for long: a harness may only answer once it has the list.
+  let rooted;
+  const workspace = new Promise((done) => { rooted = done; });
 
   async function call({ name, arguments: input = {} } = {}) {
     const op = tools.find((t) => t.name === name) && OPS.find((o) => o.name === name);
@@ -101,6 +105,7 @@ export function serve() {
       // A harness may start us from the plugin's folder; the workspace root it names is where the work is.
       const uri = message.result?.roots?.[0]?.uri;
       if (uri?.startsWith('file://') && !process.env.IDLE_PROJECT_DIR && !process.env.CLAUDE_PROJECT_DIR) process.env.IDLE_PROJECT_DIR = fileURLToPath(uri);
+      rooted();
       if (hidden && inRepository()) { hidden = false; send({ method: 'notifications/tools/list_changed' }); }
       return;
     }
@@ -109,9 +114,10 @@ export function serve() {
     if (method === 'initialize') {
       client = params?.clientInfo?.name ?? client;
       roots = !!params?.capabilities?.roots;
-      send({ id, result: { protocolVersion: params?.protocolVersion ?? '2025-06-18', capabilities: { tools: { listChanged: true }, resources: {} }, serverInfo: { name: 'idle', version: '1.1.1' }, instructions: instructions() } });
+      send({ id, result: { protocolVersion: params?.protocolVersion ?? '2025-06-18', capabilities: { tools: { listChanged: true }, resources: {} }, serverInfo: { name: 'idle', version: '1.1.2' }, instructions: instructions() } });
     } else if (method === 'ping') send({ id, result: {} });
     else if (method === 'tools/list') {
+      if (roots && !inRepository()) await Promise.race([workspace, new Promise((done) => setTimeout(done, 3000).unref())]);
       hidden = !inRepository();
       send({ id, result: { tools: hidden ? [] : tools } });
     }
