@@ -24,6 +24,6 @@ export function context(input = {}, fallbackBy) {
   return {
     by: input.by ?? process.env.IDLE_BY ?? fallbackBy ?? userInfo().username,
     project: input.project ?? project(),
-    session: input.session,
+    session: input.session || undefined,
   };
 }

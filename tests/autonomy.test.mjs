@@ -189,6 +189,7 @@ test('whoever wrote something can be asked about it: their session stands next t
   assert.match(brief, /Said without a session — someone\n/);
   assert.match(brief, /reviewer \(codex:s-review\) sent the result back: the case is still missing/);
   assert.match(run('show', work, '--state').out, /- builder \(agy:s-build\): the plan misses a case/);
+  assert.match(run('show', work, '--state').out, /the plan\n\n— lead \(claude:s-lead\)/);
   assert.equal(run('show', work).json.memories[0].session, 'claude:s-lead');
   assert.equal(run('list', '--memories', '--root', work).json[0].session, 'claude:s-lead');
   assert.match(run('memory', '--summary', 'x', '--session', 'codex:').err, /<harness>:<session id>/, 'an empty id is not a session');

@@ -24,6 +24,7 @@ const kindTag = (m) => (m.kind && m.kind !== 'decision' ? ` [${m.kind}]` : '');
 const rejectedTag = (m) => (m.rejected?.length ? ` (rejected: ${m.rejected.join(', ')})` : '');
 // Who said it, and the session to call with a question.
 const signed = (by, session) => `${by}${session ? ` (${session})` : ''}`;
+const planOf = (t) => t?.plan && `${t.plan}${t.metadata?.['idle:plan_by'] ? `\n\n— ${signed(t.metadata['idle:plan_by'], t.metadata['idle:plan_session'])}` : ''}`;
 const formatBriefMemory = (m) => `${m.id}${kindTag(m)}: ${m.summary}${m.details ? ` — ${firstLine(m.details)}` : ''}${rejectedTag(m)}${m.by ? ` — ${signed(m.by, m.session)}` : ''}`;
 const formatStateMemory = (m) => `${m.id}${kindTag(m)}: ${m.summary}${rejectedTag(m)} — ${signed(m.by, m.session)}`;
 
@@ -53,7 +54,7 @@ export async function brief(s, task) {
     // Stable project and root context first (maximises prompt-cache prefix hits across spawns and retries).
     section('What this is for', bullets(ancestors, (t) => `**${t.title}** — ${firstLine(t.goal)}`)),
     section('How it is used', root.consumer_scenario),
-    section(`Plan${planned && planned.id !== task.id ? ` (from ${planned.id})` : ''}`, planned && `${planned.plan}${planned.metadata?.['idle:plan_by'] ? `\n\n— ${signed(planned.metadata['idle:plan_by'], planned.metadata['idle:plan_session'])}` : ''}`),
+    section(`Plan${planned && planned.id !== task.id ? ` (from ${planned.id})` : ''}`, planOf(planned)),
     section(`Interview${interviewed && interviewed.id !== task.id ? ` (from ${interviewed.id})` : ''}`, interviewed?.interview),
     section('Project memory', bullets(projectMemory, formatBriefMemory)),
     section('Decisions in force', bullets(memories, formatBriefMemory)),
@@ -120,7 +121,7 @@ export async function state(s, root) {
     section('Project memory', bullets(projectMemory, formatStateMemory)),
     section('Decisions in force', bullets(memories, formatStateMemory)),
     section('How it is used', root.consumer_scenario),
-    section('Plan', root.plan),
+    section('Plan', planOf(root)),
     section('Interview', root.interview),
     section('Retro', bullets(retros, formatBriefMemory)),
     section('Outcome', root.outcome),
